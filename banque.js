@@ -3,9 +3,9 @@
 // G(id, chapitre, r => [énoncé, bonne, [fausse×4], correction], numérique?) -> variantes calculées
 const MATIERES = {
   svt: { nom: "Sciences de la vie", ch: { energie: "Respiration et fermentation", muscle: "Muscle et énergie", adn: "ADN, mitose, mutation", expression: "Transcription et traduction", genie: "Génie génétique", meiose: "Méiose et fécondation", mendel: "Lois de Mendel, gènes liés", humaine: "Génétique humaine", populations: "Génétique des populations", soi: "Soi et non-soi", defense: "Réponses immunitaires", sida: "Allergie, VIH, vaccins" } },
-  phy: { nom: "Physique", ch: { ondes: "Ondes mécaniques", lumiere: "Ondes lumineuses", radio: "Décroissance radioactive", noyaux: "Noyaux, masse, énergie", rc: "Dipôle RC", rl: "Dipôle RL", rlc: "Circuit RLC", newton: "Lois de Newton", chute: "Chute libre, projectile", oscill: "Systèmes oscillants" } },
-  chi: { nom: "Chimie", ch: { cinetique: "Cinétique chimique", ph: "Acides, bases et pH", equilibre: "État d'équilibre", dosage: "Dosages", sens: "Évolution spontanée", piles: "Piles", ester: "Estérification, hydrolyse", controle: "Contrôle de l'évolution" } },
-  mat: { nom: "Mathématiques", ch: { suites: "Suites numériques", fonctions: "Continuité, dérivation", lnexp: "Logarithme, exponentielle", equadiff: "Équations différentielles", integrales: "Calcul intégral", espace: "Géométrie dans l'espace", complexes: "Nombres complexes", probas: "Probabilités" } }
+  phy: { nom: "Physique", ch: { ondes: "Ondes mécaniques", lumiere: "Ondes lumineuses", radio: "Décroissance radioactive", noyaux: "Noyaux, masse, énergie", rc: "Dipôle RC", rl: "Dipôle RL", rlc: "Circuit RLC", newton: "Lois de Newton", chute: "Chute libre, projectile", oscill: "Systèmes oscillants", autres: "Hors cadre : solénoïde, impédances" } },
+  chi: { nom: "Chimie", ch: { cinetique: "Cinétique chimique", ph: "Acides, bases et pH", equilibre: "État d'équilibre", dosage: "Dosages", sens: "Évolution spontanée", piles: "Piles", ester: "Estérification, hydrolyse", controle: "Contrôle de l'évolution", bases: "Hors cadre : moles, formules" } },
+  mat: { nom: "Mathématiques", ch: { suites: "Suites numériques", fonctions: "Continuité, dérivation", lnexp: "Logarithme, exponentielle", equadiff: "Équations différentielles", integrales: "Calcul intégral", espace: "Géométrie dans l'espace", complexes: "Nombres complexes", probas: "Probabilités", logique: "Hors cadre : logique, dénombrement" } }
 };
 const FAMILLES = [];
 
@@ -346,15 +346,32 @@ const INSPIREES = {
   "ph-rapport": ["Marrakech 2015, chimie Q17"],
   "ph-concepts": ["Marrakech 2015, chimie Q20", "pKe = 13"]
 };
-const provenance = (id, q) => { const s = INSPIREES[id]; return s && (!s[1] || q.includes(s[1])) ? "Inspirée de " + s[0] : "Question originale" };
+const HORS = ["autres", "bases", "logique"]; // notions tombées dans d'anciens sujets, absentes du cadre de référence 2022
+const THEME = {}; // notion -> première annale où le même thème est tombé
+const provenance = (id, q) => { const s = INSPIREES[id]; return s && (!s[1] || q.includes(s[1])) ? "Inspirée de " + s[0] : THEME[id] ? "Originale, même thème que " + THEME[id] : "Question originale" };
 
-// Produit une question prête à afficher (5 propositions, mélangées)
+// Écriture des annales : ^{exposant} _{indice} √{racine} §{num//dén}
+const M = t => { const r = /([\^_√§])\{([^{}]*)\}/g; let a; do { a = t; t = t.replace(r, (_, c, x) => c === "^" ? `<sup>${x}</sup>` : c === "_" ? `<sub>${x}</sub>` : c === "√" ? `√<span class="rac">${x}</span>` : `<span class="fr"><i>${x.slice(0, x.indexOf("//"))}</i><i>${x.slice(x.indexOf("//") + 2)}</i></span>`) } while (a !== t); return t };
+const SUJETS = {};
+// Un sujet d'annales : [numéro, chapitre, notion liée, points, énoncé, propositions, bonne lettre, correction, { f: figure, s: svg, v: variantes }]
+function sujet(id, nom, liste, infos) {
+  SUJETS[id] = { nom, ...infos, ids: [] };
+  for (const [n, ch, lie, pts, q, o, r, e, x = {}] of liste) {
+    const note = typeof infos.note === "function" ? infos.note(n) : infos.note, src = `${nom}, Q${n}`, fid = `${id}-q${n}`;
+    FAMILLES.push({ id: fid, ch, lie, pts, src: src + (note ? ` (${note})` : ""), court: src, annale: { q: M(q), o: o.map(M), r, e: M(e), fig: [].concat(x.f || []), svg: x.s || "", v: (x.v || []).map(([q, o, r, e]) => ({ q: M(q), o: o.map(M), r, e: M(e) })) } });
+    SUJETS[id].ids.push(fid); if (lie && !THEME[lie]) THEME[lie] = src;
+  }
+}
+
+// Produit une question prête à afficher
 const AUCUNE = "Toutes les propositions sont fausses";
 function fabriquer(fam, seed) {
   const r = hasard(seed * 7919 + 13);
-  if (fam.annale) { // seed 0 : énoncé d'origine, ordre d'origine ; ensuite : variantes, propositions mélangées
-    const v = [fam.annale, ...(fam.annale.v || [])][seed % (1 + (fam.annale.v || []).length)], bon = v.o["ABCDE".indexOf(v.r)], o = seed ? r.mix(v.o) : v.o;
-    return { id: fam.id, ch: fam.ch, src: (v === fam.annale ? "" : "Inspirée de ") + fam.src, q: v.q, o, a: o.indexOf(bon), e: v.e };
+  if (fam.annale) { // 0 : énoncé et ordre d'origine ; ensuite : variantes rédigées, notion liée, sinon l'original
+    const A = fam.annale, tour = [...A.v, ...(fam.lie ? [0, 0, 0] : []), ...(fam.lie ? [] : [A])], v = seed ? tour[(seed - 1) % tour.length] : A;
+    if (v === 0) { const q = fabriquer(FAMILLES.find(f => f.id === fam.lie), hasard(seed * 31 + fam.id.length * 977 + fam.id.charCodeAt(fam.id.length - 1))() * 1e6 | 0); return { ...q, id: fam.id, ch: fam.ch, src: "Même thème que " + fam.court } }
+    const bon = v.o["ABCDE".indexOf(v.r)], o = v === A ? v.o : r.mix(v.o);
+    return { id: fam.id, ch: fam.ch, lie: fam.lie, src: (v === A ? "" : "Inspirée de ") + (v === A ? fam.src : fam.court), q: v.q, o, a: o.indexOf(bon), e: v.e, ...(v === A ? { an: 1, pts: fam.pts, fig: A.fig, svg: A.svg } : {}) };
   }
   let [q, b, f, e] = fam.f(r, seed); if (Array.isArray(b)) { e = f; f = b.slice(1); b = b[0] }
   let o = r.mix([b, ...f]), a = o.indexOf(b);
@@ -363,8 +380,6 @@ function fabriquer(fam, seed) {
     if (d < .08) { o = [...r.mix(f), AUCUNE]; a = 4; e += " Cette valeur ne figure pas parmi les propositions." }
     else if (d < .4) { o = r.mix([b, ...f.slice(0, 3)]); a = o.indexOf(b); o.push(AUCUNE) }
   }
-  return { id: fam.id, ch: fam.ch, src: provenance(fam.id, q), q, o, a, e };
+  return { id: fam.id, ch: fam.ch, lie: fam.id, src: provenance(fam.id, q), q, o, a, e };
 }
-// Ajoute les annales (annales.js) à la banque
-const ajouterAnnales = t => t.forEach(x => FAMILLES.push({ id: x.id, ch: x.ch, src: x.src, annale: x }));
-if (typeof module !== "undefined") module.exports = { MATIERES, FAMILLES, fabriquer, ajouterAnnales, provenance, INSPIREES };
+if (typeof module !== "undefined") module.exports = { MATIERES, FAMILLES, fabriquer, provenance, INSPIREES, sujet, SUJETS, HORS, THEME, M };

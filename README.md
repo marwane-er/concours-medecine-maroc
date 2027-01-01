@@ -1,9 +1,10 @@
 # Entraînement au concours de médecine (Maroc)
 
-Site statique : QCM par chapitre, séance blanche de 2 h, correction question par question, retour des erreurs avec variantes.
+Site statique : sujet blanc quotidien de 2 h, sujets sur mesure par chapitre, annales entières, barème sur 40, corrections détaillées, retour des erreurs avec variantes, calendrier.
 
-- `banque.js` : questions originales au format du concours, avec variantes
-- `annales.js` : annales transcrites (format décrit en tête de fichier)
+- `annales/` : annales transcrites, corrections rédigées pour ce site (non officielles) ; `img/` : leurs figures
+- `banque.js` : questions originales avec variantes, et fonction `sujet()` qui charge les annales
+- `cours.js` : rappel de cours et piège de chaque notion
 - `app.js`, `style.css` : interface
 
 Chapitres d'après le cadre de référence du concours commun (juillet 2022). Site indépendant.
