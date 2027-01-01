@@ -69,7 +69,7 @@ function accueil() {
     <p id="info" class="doux" style="margin:0"></p><button class="fort" id="go">Commencer</button></div>
   ${d.length ? `<div class="bande"><div><h2>${pl(d.length, "notion")} à revoir</h2><p>Chaque erreur revient ${REPETER} fois, avec d'autres données, dans les séances qui contiennent son chapitre.</p></div><button id="revoir">Ne travailler que mes erreurs</button></div>` : ""}
   ${db.hist.length ? `<section><h2>Dernières séances</h2><table class="hist"><tr><th>Date</th><th>Séance</th><th>Justes</th><th>Note</th></tr>${db.hist.slice(-8).reverse().map(h => `<tr><td>${date(h.d)}</td><td>${h.mode === "blanc" ? "Blanche" : "Libre"}</td><td>${h.ok}/${h.n}</td><td><b>${note(h.ok, h.n)}</b></td></tr>`).join("")}</table></section>` : ""}
-  <footer><p>Chapitres : cadre de référence officiel du concours commun (juillet 2022). ${FAMILLES.some(f => f.annale) ? "Les questions tirées d'annales portent leur source ; les autres sont originales, au format du concours." : "Questions originales rédigées au format du concours ; ce ne sont pas des annales."} Site indépendant, sans lien avec le ministère ni les facultés.</p><p>Ta progression est enregistrée dans ce navigateur uniquement.</p></footer>`;
+  <footer><p>Chapitres : cadre de référence officiel du concours commun (juillet 2022). La provenance est écrite à côté de chaque question : l'annale seule si l'énoncé est recopié, « Inspirée de » si le même exercice est repris avec d'autres données, « Question originale » sinon. Site indépendant, sans lien avec le ministère ni les facultés.</p><p>Ta progression est enregistrée dans ce navigateur uniquement.</p></footer>`;
   const maj = () => {
     for (const b of document.querySelectorAll("[data-m]")) { const t = Object.keys(MATIERES[b.dataset.m].ch), k = t.filter(c => db.sel.includes(c)).length; b.lastElementChild.textContent = k === t.length ? "Tout retirer" : "Tout cocher" }
     const n = Math.min(db.n, dispo()), e = dues(db.sel).length; $("#go").disabled = !db.sel.length;
@@ -88,6 +88,7 @@ function accueil() {
 
 /* ---- séance ---- */
 let tic;
+const origine = q => { const s = q.src || provenance(q.id, q.q); return `<small class="src ${s === "Question originale" ? "" : "an"}">${s}</small>` };
 const reste = () => Math.max(0, DUREE - Math.floor((Date.now() - db.cur.t0) / 1000));
 const options = (q, montre, actif) => q.o.map((o, k) => { const j = montre && k === q.a, f = montre && k === q.c && !j; return `<button class="opt ${k === q.c ? "choix" : ""} ${j ? "juste" : ""} ${f ? "faux" : ""}" data-k="${k}" ${actif ? "" : "disabled"} aria-pressed="${k === q.c}"><b>${L[k]}</b><span>${o}</span>${j ? "<em>Bonne réponse</em>" : f ? "<em>Ta réponse</em>" : ""}</button>` }).join("");
 function seance() {
@@ -96,8 +97,8 @@ function seance() {
   const dessiner = () => {
     const q = S.qs[S.i]; let m = "";
     app.innerHTML = `<div class="tete"><div>${blanc ? `<div class="chrono ${reste() < 600 ? "fin" : ""}" id="chrono" role="timer">${hms(reste())}</div>` : "<h2>Entraînement libre</h2>"}</div><div class="row"><span class="doux">${S.qs.filter(x => x.c !== null).length}/${S.qs.length} réponses</span><button id="quitter">Accueil</button><button class="fort" id="rendre">Rendre la copie</button></div></div>
-    <div class="seance"><div><small class="doux">${MATIERES[CH[q.ch].m].nom}, ${CH[q.ch].nom}${q.src ? ` · ${q.src}` : ""}${q.retour ? " · déjà ratée, à revoir" : ""}</small>
-    <h2 style="margin-top:4px">Question ${S.i + 1}</h2><p class="enonce">${q.q}</p>${options(q, q.vu, !q.vu)}
+    <div class="seance"><div><small class="doux">${MATIERES[CH[q.ch].m].nom}, ${CH[q.ch].nom}${q.retour ? " · déjà ratée, à revoir" : ""}</small>
+    <div class="row titre"><h2>Question ${S.i + 1}</h2>${origine(q)}</div><p class="enonce">${q.q}</p>${options(q, q.vu, !q.vu)}
     ${q.vu ? `<div class="corr"><h2>${q.c === q.a ? "Juste" : q.c === null ? "Correction vue sans réponse : comptée fausse" : "Faux"}</h2><p>${q.e}</p></div>` : `<button class="lien" id="corr">Voir la correction de cette question</button>`}
     <div class="nav"><button id="prec" ${S.i ? "" : "disabled"}>Précédente</button><button id="suiv" ${S.i < S.qs.length - 1 ? "" : "disabled"}>Suivante</button></div></div>
     <div class="feuille" aria-label="Grille de réponses">${S.qs.map((x, i) => { const M = CH[x.ch].m, t = M === m ? "" : `<h3>${MATIERES[m = M].nom}</h3>`; return `${t}<button class="lig ${i === S.i ? "ici" : ""}" data-i="${i}" aria-label="Question ${i + 1}, ${x.c === null ? "sans réponse" : "réponse " + L[x.c]}"><span>${i + 1}</span>${[...L].map((l, k) => `<i class="${x.vu && k === x.a ? "v" : k === x.c ? "x" : ""}">${l}</i>`).join("")}</button>` }).join("")}</div></div>`;
@@ -136,7 +137,7 @@ function resultats(S, ok, temps, t) {
   <div>${Object.entries(par).map(([m, [a, b]]) => `<div class="jauge"><span>${MATIERES[m].nom}</span><div><i style="width:${100 * a / b}%"></i></div><b>${note(a, b)}/20</b></div>`).join("")}</div></div>
   <p class="doux" style="margin-top:12px">Chaque question compte autant ; le barème officiel peut pondérer les questions.</p>
   <div class="bande"><div><h2>${faux ? `${pl(faux, "notion")} à retravailler` : "Aucune erreur"}</h2><p>${faux ? `Elles reviendront ${REPETER} fois, avec des variantes, dans tes prochaines séances sur ces chapitres.` : "Rien de nouveau à revoir."}</p></div><button class="fort" id="acc">Nouvelle séance</button></div>
-  <section><h2>Correction détaillée</h2>${S.qs.map((q, i) => `<details><summary><b style="color:var(--${q.c === q.a ? "ok" : "enc"})">${q.c === q.a ? "Juste" : q.c === null ? "Vide" : "Faux"}</b><span>${i + 1}. ${q.q}</span></summary><div class="in">${options(q, 1, 0)}<p>${q.e}</p></div></details>`).join("")}</section>`;
+  <section><h2>Correction détaillée</h2>${S.qs.map((q, i) => `<details><summary><b style="color:var(--${q.c === q.a ? "ok" : "enc"})">${q.c === q.a ? "Juste" : q.c === null ? "Vide" : "Faux"}</b><span>${i + 1}. ${q.q} ${origine(q)}</span></summary><div class="in">${options(q, 1, 0)}<p>${q.e}</p></div></details>`).join("")}</section>`;
   $("#acc").onclick = () => { accueil(); scrollTo(0, 0) }; scrollTo(0, 0);
 }
 db.cur && db.cur.mode === "blanc" && !reste() ? terminer(true) : db.cur ? seance() : accueil();

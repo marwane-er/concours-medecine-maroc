@@ -36,6 +36,7 @@ section{margin-top:40px}
 .chrono{font-size:clamp(26px,4vw,36px);font-weight:800;font-variant-numeric:tabular-nums;line-height:1}.chrono.fin{color:var(--enc)}
 .seance{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:40px;margin-top:24px;align-items:start}
 .enonce{font-size:19px;line-height:1.6;margin:8px 0 20px;max-width:none;overflow-wrap:anywhere}
+.titre{margin-top:4px}.src{display:inline-block;border:1.5px solid var(--trait);border-radius:6px;padding:1px 8px;font-size:13px;font-weight:500;color:var(--doux)}.src.an{border-color:var(--enc);color:var(--enc);font-weight:600}
 .opt{display:flex;gap:14px;align-items:center;width:100%;text-align:left;margin-bottom:10px;padding:10px 14px;font-weight:500;line-height:1.5}
 .opt>b{flex:none;width:30px;height:30px;border:1.5px solid var(--enc);color:var(--enc);border-radius:50%;display:grid;place-items:center;font-size:14px}
 .opt.choix{border-color:var(--mine)}.opt.choix>b{background:var(--mine);border-color:var(--mine);color:var(--bg)}

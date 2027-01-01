@@ -333,13 +333,28 @@ G("probas-binomiale", "probas", r => { const n = r.i(3, 5), q = r.p([2, 3, 4]), 
 G("probas-bayes", "probas", r => { const p = r.p([5, 10, 20]), s = r.p([80, 90, 95]), f = r.p([5, 10, 20]), N = p * s, D = N + (100 - p) * f; return [`Une maladie touche ${p} % d'une population. Un test est positif chez ${s} % des malades et chez ${f} % des non-malades. La probabilité qu'une personne au test positif soit malade est :`, fr(N, D), distincts(fr(N, D), [fr(s, 100), fr(N, 10000), fr(D - N, D), fr(D, 10000), fr(p, 100), fr(1, 2), fr(3, 4)]), `P(T) = ${nb(p / 100)}×${nb(s / 100)} + ${nb(1 - p / 100)}×${nb(f / 100)} = ${nb(D / 1e4)} ; P(M|T) = ${nb(N / 1e4)}/${nb(D / 1e4)} = ${fr(N, D)}.`] });
 G("probas-union", "probas", r => { const a = r.p([.2, .3, .4, .5]), b = r.p([.1, .2, .5, .6]), u = a + b - a * b; return Q(`A et B sont deux événements indépendants avec P(A) = ${nb(a)} et P(B) = ${nb(b)}. Alors P(A ∪ B) vaut :`, V(u, [a + b, a * b, 1 - u, (a + b) / 2]), `P(A ∪ B) = P(A) + P(B) − P(A)P(B) = ${nb(a + b)} − ${nb(a * b)} = ${nb(u)}.`) }, 1);
 
+// Provenance : familles reprenant le même exercice qu'une annale, avec d'autres données.
+// [source, motif] : si un motif est donné, seules les variantes dont l'énoncé le contient sont concernées.
+const INSPIREES = {
+  "radio-filiation": ["Marrakech 2015, physique Q2"],
+  "chute-hauteur": ["Marrakech 2015, physique Q4", "Sa vitesse au sol"],
+  "lumiere-milieu": ["Marrakech 2015, physique Q6"],
+  "ondes-celerite": ["Marrakech 2015, physique Q7"],
+  "rlc-imax": ["Marrakech 2015, physique Q10"],
+  "ester-nom": ["Marrakech 2015, chimie Q14"],
+  "ph-dilution": ["Marrakech 2015, chimie Q16", "soude"],
+  "ph-rapport": ["Marrakech 2015, chimie Q17"],
+  "ph-concepts": ["Marrakech 2015, chimie Q20", "pKe = 13"]
+};
+const provenance = (id, q) => { const s = INSPIREES[id]; return s && (!s[1] || q.includes(s[1])) ? "Inspirée de " + s[0] : "Question originale" };
+
 // Produit une question prête à afficher (5 propositions, mélangées)
 const AUCUNE = "Toutes les propositions sont fausses";
 function fabriquer(fam, seed) {
   const r = hasard(seed * 7919 + 13);
   if (fam.annale) { // seed 0 : énoncé d'origine, ordre d'origine ; ensuite : variantes, propositions mélangées
     const v = [fam.annale, ...(fam.annale.v || [])][seed % (1 + (fam.annale.v || []).length)], bon = v.o["ABCDE".indexOf(v.r)], o = seed ? r.mix(v.o) : v.o;
-    return { id: fam.id, ch: fam.ch, src: fam.src + (v === fam.annale ? "" : " (variante)"), q: v.q, o, a: o.indexOf(bon), e: v.e };
+    return { id: fam.id, ch: fam.ch, src: (v === fam.annale ? "" : "Inspirée de ") + fam.src, q: v.q, o, a: o.indexOf(bon), e: v.e };
   }
   let [q, b, f, e] = fam.f(r, seed); if (Array.isArray(b)) { e = f; f = b.slice(1); b = b[0] }
   let o = r.mix([b, ...f]), a = o.indexOf(b);
@@ -348,8 +363,8 @@ function fabriquer(fam, seed) {
     if (d < .08) { o = [...r.mix(f), AUCUNE]; a = 4; e += " Cette valeur ne figure pas parmi les propositions." }
     else if (d < .4) { o = r.mix([b, ...f.slice(0, 3)]); a = o.indexOf(b); o.push(AUCUNE) }
   }
-  return { id: fam.id, ch: fam.ch, src: fam.src || "", q, o, a, e };
+  return { id: fam.id, ch: fam.ch, src: provenance(fam.id, q), q, o, a, e };
 }
 // Ajoute les annales (annales.js) à la banque
 const ajouterAnnales = t => t.forEach(x => FAMILLES.push({ id: x.id, ch: x.ch, src: x.src, annale: x }));
-if (typeof module !== "undefined") module.exports = { MATIERES, FAMILLES, fabriquer, ajouterAnnales };
+if (typeof module !== "undefined") module.exports = { MATIERES, FAMILLES, fabriquer, ajouterAnnales, provenance, INSPIREES };
