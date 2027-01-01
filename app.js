@@ -1,7 +1,7 @@
 {
 const CLE = "concours-med-1", DUREE = 7200, REPETER = 3, CIBLE = 38, L = "ABCDE", VERSION = 4;
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], app = $("#app");
-let db = { err: {}, vus: {}, hist: [], stat: {}, cur: null, sel: [], mode: "blanc", n: 20, jours: {}, heure: "18:00" };
+let db = { err: {}, vus: {}, hist: [], stat: {}, cur: null, sel: [], mode: "blanc", jours: {}, heure: "18:00" };
 try { Object.assign(db, JSON.parse(localStorage.getItem(CLE)) || {}) } catch {}
 const sauver = () => { try { localStorage.setItem(CLE, JSON.stringify(db)) } catch {} };
 const CH = {}; for (const m in MATIERES) for (const c in MATIERES[m].ch) CH[c] = { m, nom: MATIERES[m].ch[c] };
@@ -18,7 +18,7 @@ db.sel = (db.sel || []).filter(c => CH[c]);
 const mix = t => hasard(Math.random() * 2 ** 32).mix(t);
 const pl = (n, s) => `${n} ${n > 1 ? s.split(" ").map(x => x + "s").join(" ") : s}`;
 const empreinte = s => { let h = 0; for (const c of s) h = Math.imul(h, 31) + c.charCodeAt(0) | 0; return h };
-const cle = (f, q) => f.annale ? q.q + q.o.join() : q.q; // deux questions d'annales peuvent partager le même énoncé
+const cle = (f, q) => f.annale || f.aff ? q.q + q.o.join() : q.q; // deux questions d'annales peuvent partager le même énoncé
 const dec = (x, n = 1) => x.toFixed(n).replace(/\.0+$/, "").replace(".", ",");
 const date = t => new Date(t).toLocaleDateString("fr-FR", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const hms = s => [s / 3600, s / 60 % 60, s % 60].map(x => String(Math.floor(x)).padStart(2, "0")).join(":");
@@ -34,32 +34,47 @@ function bareme(S) {
 }
 
 /* ---- composition d'un sujet ---- */
-// Variante jamais vue si possible (les 40 dernières de chaque notion sont mémorisées)
+const TOTAL = 56;
+// Ce qui rend une question unique dans un sujet : l'énoncé, et la bonne réponse quand plusieurs questions partagent le même énoncé
+const signe = (f, q) => f.aff || f.annale && !q.src.startsWith("Même thème") ? q.q + "|" + q.o[q.a] : q.q;
+// Variante jamais vue si possible (les 60 dernières de chaque notion sont mémorisées)
 function variante(f, deja) {
   const vus = db.vus[f.id] || (db.vus[f.id] = []); let q, secours;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 90; i++) {
     const g = f.annale || f.n ? vus.length + i : Math.floor(Math.random() * 1e6); q = { ...fabriquer(f, g), g };
-    if (deja.has(cle(f, q))) continue;
+    if (deja.has(signe(f, q))) continue;
     secours = f.annale && secours || q; if (!vus.includes(empreinte(cle(f, q)))) break;
   }
+  if (!secours && f.annale) { q = { ...fabriquer(f, 0), g: 0 }; if (!deja.has(signe(f, q))) secours = q } // l'énoncé d'origine, en dernier recours
   q = secours; if (!q) return null;
-  deja.add(cle(f, q)); vus.push(empreinte(cle(f, q))); if (vus.length > 40) vus.shift();
+  deja.add(signe(f, q)); vus.push(empreinte(cle(f, q))); if (vus.length > 60) vus.shift();
   return q;
 }
 const dues = chs => Object.entries(db.err).filter(([id]) => !chs || chs.includes(FAM[id].ch)).sort((a, b) => a[1].t - b[1].t).map(x => x[0]);
 const ranger = qs => qs.sort((a, b) => MATS.indexOf(CH[a.ch].m) - MATS.indexOf(CH[b.ch].m));
-function composer(chs, n) {
-  const deja = new Set(), qs = [], cpt = {}, prendre = f => { const q = variante(f, deja); if (q) { qs.push(q); cpt[CH[f.ch].m]++ } return q };
-  const mats = MATS.filter(m => chs.some(c => CH[c].m === m)); mats.forEach(m => cpt[m] = 0);
-  const quota = Math.ceil(n / mats.length), pris = {};
-  // 1. les erreurs à revoir, sans déséquilibrer les matières  2. les annales jamais vues  3. le reste
-  for (const id of dues(chs)) { const f = FAM[id], m = CH[f.ch].m; if (qs.length < n && cpt[m] < quota && prendre(f)) { qs[qs.length - 1].retour = 1; pris[id] = 1 } }
-  const files = {};
-  for (const m of mats) {
-    const par = mix(chs.filter(c => CH[c].m === m)).map(c => { const t = mix(FAMILLES.filter(f => f.ch === c && !pris[f.id])), neuf = f => f.annale && !(db.vus[f.id] || []).length, reste = t.filter(f => !neuf(f)); return [...t.filter(neuf), ...reste, ...reste, ...reste, ...reste] });
-    files[m] = []; for (let i = 0; par.some(p => i < p.length); i++) for (const p of par) if (i < p.length) files[m].push(p[i]);
-  }
-  while (qs.length < n) { const m = mats.filter(m => files[m].length).sort((a, b) => cpt[a] - cpt[b])[0]; if (!m) break; prendre(files[m].shift()) }
+// Programme complet : 14 questions par matière, comme au concours. Sinon : autant de questions pour chaque chapitre choisi.
+const concours = chs => PROG.every(c => chs.includes(c));
+function composer(chs, n = TOTAL) {
+  const deja = new Set(), qs = [], pris = {}, cpt = {}, files = {}, passes = {}, parts = mix(concours(chs) ? MATS.map(m => chs.filter(c => CH[c].m === m)) : chs.map(c => [c]));
+  chs.forEach(c => { cpt[c] = 0; passes[c] = 0 });
+  const prendre = (f, plus) => { const q = variante(f, deja); if (q) { qs.push({ ...q, ...plus }); cpt[f.ch]++ } return q };
+  const tirer = c => { // annales jamais vues, puis tout le reste ; on repasse sur les notions avec d'autres variantes tant qu'il le faut
+    for (; passes[c] < 60; passes[c]++) {
+      if (!files[c] || !files[c].length) {
+        const t = mix(FAMILLES.filter(f => f.ch === c && (passes[c] || !pris[f.id]))), neuf = f => f.annale && !(db.vus[f.id] || []).length;
+        files[c] = passes[c] ? t : [...t.filter(neuf), ...t.filter(f => !neuf(f))];
+      }
+      while (files[c].length) if (prendre(files[c].shift())) return true;
+    }
+    return false;
+  };
+  const places = p => p.reduce((a, c) => a + cpt[c], 0), remplir = (p, but) => { const ok = new Set(p); while (places(p) < but && ok.size) { const c = mix([...ok]).sort((a, b) => cpt[a] - cpt[b])[0]; if (!tirer(c)) ok.delete(c) } };
+  parts.forEach((p, i) => { // 1. les erreurs à revoir, dans la limite de la part  2. le reste
+    const but = Math.floor(n / parts.length) + (i < n % parts.length ? 1 : 0);
+    for (const id of dues(p)) if (places(p) < but && prendre(FAM[id], { retour: 1 })) pris[id] = 1;
+    remplir(p, but);
+  });
+  if (qs.length < n) remplir(chs, n);
   return ranger(qs);
 }
 function ouvrir(mode, qs, plus = {}) {
@@ -67,7 +82,7 @@ function ouvrir(mode, qs, plus = {}) {
   db.cur = { mode, qs: qs.map(q => ({ ...q, c: null, vu: 0 })), i: 0, t0: Date.now(), ...plus }; sauver(); scrollTo(0, 0); seance();
 }
 const debut = f => db.cur ? confirmer("La séance en cours sera abandonnée, sans être notée.", "Abandonner et commencer", f) : f();
-const complet = () => debut(() => ouvrir("blanc", composer(PROG, 56), { nom: "Sujet complet" }));
+const complet = () => debut(() => ouvrir("blanc", composer(PROG), { nom: "Sujet complet" }));
 const annale = id => debut(() => ouvrir("blanc", ranger(SUJETS[id].ids.map(x => { const q = { ...fabriquer(FAM[x], 0), g: 0 }, v = db.vus[x] || (db.vus[x] = []), h = empreinte(cle(FAM[x], q)); if (!v.includes(h)) v.push(h); return q })), { nom: SUJETS[id].nom, reel: 1 }));
 
 /* ---- copies : chaque question est notée « notion.graine.réponse.contrôle » et recréée à l'identique ---- */
@@ -208,12 +223,11 @@ function chiffres() {
 
 /* ---- s'entraîner ---- */
 function entrainement() {
-  const d = dues(), n = manques(), ok = fait(), c = db.cur, dispo = () => FAMILLES.filter(f => db.sel.includes(f.ch)).length * 2;
+  const d = dues(), n = manques(), ok = fait(), c = db.cur;
   app.innerHTML = `<div class="jour ${ok && !c ? "ok" : ""}"><div><h1>${c ? "Séance en cours" : ok ? "Sujet du jour fait" : "Sujet du jour à faire"}</h1><p>${c ? `${c.qs.filter(q => q.c !== null).length} réponses sur ${c.qs.length}${c.mode === "blanc" ? `, il reste ${hms(reste())}` : ""}` : ok ? `${dec(db.jours[jour()])}/40, objectif ${CIBLE}/40${serie() > 1 ? `, ${serie()} jours de suite` : ""}` : `56 questions, 2 h, objectif ${CIBLE}/40${n ? `. ${pl(n, "jour manqué")}` : ""}`}</p></div>${c ? `<button id="reprendre">Reprendre</button>` : `<button data-complet>${ok ? "En refaire un" : "Commencer"}</button>`}</div>
-  <section><div class="tb"><h2>Choisir mes chapitres</h2><button class="lien" id="tout"></button></div>
-  ${MATS.map(m => `<div class="mat"><button class="mt" data-m="${m}" title="Tout choisir ou tout enlever">${MATIERES[m].nom}</button><div class="puces">${Object.entries(MATIERES[m].ch).map(([c, nom]) => `<button class="ch" data-c="${c}">${nom}</button>`).join("")}</div></div>`).join("")}
+  <section><div class="tb"><h2>Choisir mes chapitres</h2><div class="row"><button id="tout">Tout choisir</button><button id="rien">Tout enlever</button></div></div>
+  ${MATS.map(m => `<div class="mat"><button class="mt" role="checkbox" data-m="${m}"><i></i><span>${MATIERES[m].nom}<small></small></span></button><div class="puces">${Object.entries(MATIERES[m].ch).map(([c, nom]) => `<button class="ch" data-c="${c}">${nom}</button>`).join("")}</div></div>`).join("")}
   <div class="barre"><p id="choisis" aria-live="polite"></p>
-    <div class="seg" role="radiogroup" aria-label="Nombre de questions">${[10, 20, 40, 56].map(v => `<label><input type="radio" name="n" value="${v}" ${db.n === v ? "checked" : ""}><span>${v}</span></label>`).join("")}</div>
     <label class="filtre"><input type="checkbox" id="chr" ${db.mode === "blanc" ? "checked" : ""}> Chrono 2 h</label>
     <button class="fort" id="go">Commencer</button></div></section>
   ${d.length ? `<section class="ligne"><h2>Mes erreurs</h2><button id="revoir">Revoir ${pl(d.length, "question")}</button></section>` : ""}
@@ -221,26 +235,34 @@ function entrainement() {
   <details class="sobre"><summary>D'où viennent les questions ?</summary><p>À côté de chaque question : le nom de l'annale si l'énoncé est recopié, « Inspirée de » si les données changent, « Même thème que » pour une autre question sur la même notion. Les corrections sont rédigées pour ce site, ce ne sont pas des corrigés officiels.</p><p>Questions retirées des annales : ${Object.values(SUJETS).filter(s => s.ecartees).map(s => `${s.nom}, ${s.ecartees}`).join(" ; ")}.</p></details>`;
   const maj = () => {
     $$(".ch").forEach(b => { const v = db.sel.includes(b.dataset.c); b.classList.toggle("oui", v); b.setAttribute("aria-pressed", v) });
-    const k = db.sel.length, n = Math.min(db.n, dispo()); $("#go").disabled = !k; $("#tout").textContent = k ? "Tout enlever" : "Tout choisir";
-    $("#go").textContent = k ? `Commencer, ${n} questions` : "Commencer"; $("#choisis").innerHTML = k ? `<b>${pl(k, "chapitre choisi")}</b>${n < db.n ? `, ${n} questions au maximum` : ""}` : `<span class="doux">Touche les chapitres que tu veux</span>`; sauver();
+    $$(".mt").forEach(b => { const t = Object.keys(MATIERES[b.dataset.m].ch), k = t.filter(c => db.sel.includes(c)).length; b.setAttribute("aria-checked", k === t.length ? "true" : k ? "mixed" : "false"); b.querySelector("small").textContent = k ? `${k} sur ${t.length}` : "Tout choisir" });
+    const k = db.sel.length, part = Math.floor(TOTAL / k), reste = TOTAL % k;
+    $("#go").disabled = $("#rien").disabled = !k; $("#tout").disabled = k === Object.keys(CH).length;
+    $("#choisis").innerHTML = k ? `<b>${TOTAL} questions, ${pl(k, "chapitre")}</b><span class="doux">${concours(db.sel) ? "14 par matière, comme au concours" : k === 1 ? "Toutes sur ce chapitre" : `${reste ? `${part} ou ${part + 1}` : part} par chapitre`}</span>` : `<span class="doux">Touche une matière entière ou des chapitres</span>`; sauver();
   };
   $$(".ch").forEach(b => b.onclick = () => { const c = b.dataset.c; db.sel = db.sel.includes(c) ? db.sel.filter(x => x !== c) : [...db.sel, c]; maj() });
   $$("[data-m]").forEach(b => b.onclick = () => { const t = Object.keys(MATIERES[b.dataset.m].ch), v = t.every(c => db.sel.includes(c)); db.sel = db.sel.filter(c => !t.includes(c)); if (!v) db.sel.push(...t); maj() });
-  $("#tout").onclick = () => { db.sel = db.sel.length ? [] : [...PROG]; maj() };
+  $("#tout").onclick = () => { db.sel = Object.keys(CH); maj() }; $("#rien").onclick = () => { db.sel = []; maj() };
   $("#chr").onchange = e => { db.mode = e.target.checked ? "blanc" : "libre"; maj() };
-  $$("[name=n]").forEach(x => x.onchange = () => { db.n = +x.value; maj() });
   $$("[data-a]").forEach(b => b.onclick = () => annale(b.dataset.a));
-  $("#go").onclick = () => debut(() => ouvrir(db.mode, composer(db.sel, Math.min(db.n, dispo()))));
+  $("#go").onclick = () => debut(() => ouvrir(db.mode, composer(db.sel)));
   if (c) $("#reprendre").onclick = seance;
   if (d.length) $("#revoir").onclick = () => debut(() => { const deja = new Set(); ouvrir("libre", ranger(d.slice(0, 56).map(id => variante(FAM[id], deja)).filter(Boolean).map(q => ({ ...q, retour: 1 }))), { nom: "Mes erreurs" }) });
   maj();
 }
 
+/* ---- mode clair ou sombre : celui de l'appareil tant qu'on n'a pas choisi ---- */
+const sombre = () => (document.documentElement.dataset.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "sombre" : "clair")) === "sombre";
+const boutonTheme = () => `<button class="theme" aria-label="Passer en mode ${sombre() ? "clair" : "sombre"}">${sombre() ? "☀\uFE0E<span> Clair</span>" : "☾\uFE0E<span> Sombre</span>"}</button>`;
+const majTheme = () => $$(".theme").forEach(b => b.outerHTML = boutonTheme());
+document.addEventListener("click", e => { if (!e.target.closest(".theme")) return; const t = document.documentElement.dataset.theme = sombre() ? "clair" : "sombre"; try { localStorage.setItem("concours-theme", t) } catch {} majTheme() });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", majTheme);
+
 /* ---- navigation ---- */
 const PAGES = { "": ["S'entraîner", entrainement], copies: ["Copies", copies], calendrier: ["Calendrier", calendrier], chiffres: ["Chiffres", chiffres] };
 function page() {
   clearInterval(tic); onkeydown = null; const [k, sous] = location.hash.slice(1).split("/"); if (k.startsWith("recu=")) return recevoir(location.hash.slice(6)); if (k.startsWith("groupe=")) return rejoindre(k.slice(7)); const p = Object.hasOwn(PAGES, k) ? k : "";
-  $("#haut").innerHTML = `<nav>${Object.entries(PAGES).map(([h, [t]]) => `<a href="#${h}" ${h === p ? 'aria-current="page"' : ""}>${t}</a>`).join("")}${p ? alerte() : (alerte(), "")}</nav>`;
+  $("#haut").innerHTML = `<nav>${Object.entries(PAGES).map(([h, [t]]) => `<a href="#${h}" ${h === p ? 'aria-current="page"' : ""}>${t}</a>`).join("")}${p ? alerte() : (alerte(), "")}${boutonTheme()}</nav>`;
   PAGES[p][1](sous); $$("[data-complet]").forEach(b => b.onclick = complet);
 }
 const accueil = () => { if (location.hash.slice(1)) location.hash = ""; else page(); scrollTo(0, 0) };
@@ -258,7 +280,7 @@ function seance() {
   if (blanc) { if (!reste()) return terminer(true); tic = setInterval(() => { const r = reste(), c = $("#chrono"); if (!r) return terminer(true); if (c) { c.textContent = hms(r); c.classList.toggle("fin", r < 600) } }, 500) }
   const dessiner = () => {
     const q = S.qs[S.i], p = w(q); let m = "";
-    app.innerHTML = `<div class="tete"><div>${blanc ? `<div class="chrono ${reste() < 600 ? "fin" : ""}" id="chrono" role="timer">${hms(reste())}</div>` : "<h2>Sans chronomètre</h2>"}</div><div class="row"><span class="doux">${S.qs.filter(x => x.c !== null).length}/${S.qs.length} réponses</span><button id="quitter">Accueil</button><button class="fort" id="rendre">Rendre la copie</button></div></div>
+    app.innerHTML = `<div class="tete"><div>${blanc ? `<div class="chrono ${reste() < 600 ? "fin" : ""}" id="chrono" role="timer">${hms(reste())}</div>` : "<h2>Sans chronomètre</h2>"}</div><div class="row"><span class="doux">${S.qs.filter(x => x.c !== null).length}/${S.qs.length} réponses</span>${boutonTheme()}<button id="quitter">Accueil</button><button class="fort" id="rendre">Rendre la copie</button></div></div>
     <div class="seance"><div><small class="doux">${S.nom ? S.nom + " · " : ""}${MATIERES[CH[q.ch].m].nom}, ${CH[q.ch].nom}${q.retour ? " · déjà ratée, à revoir" : ""}</small>
     <div class="row titre"><h2>Question ${S.i + 1}</h2><small class="pts" title="Sur les 20 points de la matière">${dec(p, 2)} pt${p >= 2 ? "s" : ""}</small>${origine(q)}</div><div class="enonce">${q.q}</div>${figures(q)}${options(q, q.vu, !q.vu)}
     ${q.vu ? `<div class="corr"><h2 class="${q.c === q.a ? "vert" : "rouge"}">${q.c === q.a ? "Juste" : q.c === null ? "Correction vue sans réponse : comptée fausse" : "Faux"}</h2>${correction(q)}</div>` : `<button class="lien" id="corr">Voir la correction de cette question</button>`}

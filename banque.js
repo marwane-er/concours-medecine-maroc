@@ -380,6 +380,6 @@ function fabriquer(fam, seed) {
     if (d < .08) { o = [...r.mix(f), AUCUNE]; a = 4; e += " Cette valeur ne figure pas parmi les propositions." }
     else if (d < .4) { o = r.mix([b, ...f.slice(0, 3)]); a = o.indexOf(b); o.push(AUCUNE) }
   }
-  return { id: fam.id, ch: fam.ch, lie: fam.id, src: provenance(fam.id, q), q, o, a, e };
+  return { id: fam.id, ch: fam.ch, lie: fam.lie || fam.id, src: provenance(fam.id, q), q, o, a, e };
 }
-if (typeof module !== "undefined") module.exports = { MATIERES, FAMILLES, fabriquer, provenance, INSPIREES, sujet, SUJETS, HORS, THEME, M };
+if (typeof module !== "undefined") module.exports = { S, G, V, Q, nb, fr, sup, sub, distincts, MATIERES, FAMILLES, fabriquer, provenance, INSPIREES, sujet, SUJETS, HORS, THEME, M };

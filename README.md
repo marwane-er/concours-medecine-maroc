@@ -4,6 +4,7 @@ Site statique : sujet blanc quotidien de 2 h, sujets sur mesure par chapitre, an
 
 - `annales/` : annales transcrites, corrections rédigées pour ce site (non officielles) ; `img/` : leurs figures
 - `banque.js` : questions originales avec variantes, et fonction `sujet()` qui charge les annales
+- `complements.js` : questions ajoutées pour que chaque chapitre remplisse un sujet de 56 questions
 - `cours.js` : rappel de cours et piège de chaque notion
 - `app.js`, `style.css` : interface
 
