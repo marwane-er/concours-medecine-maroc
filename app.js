@@ -146,7 +146,7 @@ async function echanger() {
   const k = location.hash.slice(1); if ($("#haut nav") && !$("dialog[open]") && ["copies", "calendrier"].includes(k)) page();
 }
 /* ---- compte : code reçu par mail, puis l'appareil reste connecté ---- */
-const BASE = "AKfycbzblWaY07fmolf-peasBpjGl_B6LNHKZnpC_hWewUYNPLNrjhT1UGSgViUnpBPMCBwTng";
+const BASE = "AKfycbz9EIxC-OC4qioO4eUm6NSLfZ_9itoi2UahlQMw2YwU8cJNjPQlns3B6eNKPT2M_gmR";
 let comptes = false; try { comptes = localStorage.getItem("concours-comptes") === "1" } catch {}
 const appel = async o => { try { const r = await fetch(SCRIPT + BASE + "/exec", { method: "POST", body: JSON.stringify(db.compte ? { jeton: db.compte.jeton, ...o } : o) }); if (!r.ok) throw 0; return await r.json() } catch { return { erreur: "reseau" } } };
 const ERREURS = { mail: "Cette adresse mail n'est pas valable.", attends: "Trop de codes demandés. Réessaie dans une heure.", plein: "Trop d'inscriptions aujourd'hui, réessaie demain.", code: "Ce code n'est pas le bon.", expire: "Ce code n'est plus valable. Demande-en un nouveau.", session: "Ta session a expiré. Reconnecte-toi.", interdit: "Cette page est réservée à l'administrateur." };
