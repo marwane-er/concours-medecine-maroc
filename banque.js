@@ -3,9 +3,9 @@
 // G(id, chapitre, r => [énoncé, bonne, [fausse×4], correction], numérique?) -> variantes calculées
 const MATIERES = {
   svt: { nom: "Sciences de la vie", ch: { energie: "Respiration et fermentation", muscle: "Muscle et énergie", adn: "ADN, mitose, mutation", expression: "Transcription et traduction", genie: "Génie génétique", meiose: "Méiose et fécondation", mendel: "Lois de Mendel, gènes liés", humaine: "Génétique humaine", populations: "Génétique des populations", soi: "Soi et non-soi", defense: "Réponses immunitaires", sida: "Allergie, VIH, vaccins" } },
-  phy: { nom: "Physique", ch: { ondes: "Ondes mécaniques", lumiere: "Ondes lumineuses", radio: "Décroissance radioactive", noyaux: "Noyaux, masse, énergie", rc: "Dipôle RC", rl: "Dipôle RL", rlc: "Circuit RLC", newton: "Lois de Newton", chute: "Chute libre, projectile", oscill: "Systèmes oscillants", autres: "Hors cadre : solénoïde, impédances" } },
-  chi: { nom: "Chimie", ch: { cinetique: "Cinétique chimique", ph: "Acides, bases et pH", equilibre: "État d'équilibre", dosage: "Dosages", sens: "Évolution spontanée", piles: "Piles", ester: "Estérification, hydrolyse", controle: "Contrôle de l'évolution", bases: "Hors cadre : moles, formules" } },
-  mat: { nom: "Mathématiques", ch: { suites: "Suites numériques", fonctions: "Continuité, dérivation", lnexp: "Logarithme, exponentielle", equadiff: "Équations différentielles", integrales: "Calcul intégral", espace: "Géométrie dans l'espace", complexes: "Nombres complexes", probas: "Probabilités", logique: "Hors cadre : logique, dénombrement" } }
+  phy: { nom: "Physique", ch: { ondes: "Ondes mécaniques", lumiere: "Ondes lumineuses", radio: "Décroissance radioactive", noyaux: "Noyaux, masse, énergie", rc: "Dipôle RC", rl: "Dipôle RL", rlc: "Circuit RLC", newton: "Lois de Newton", chute: "Chute libre, projectile", oscill: "Systèmes oscillants", autres: "Solénoïde, impédances" } },
+  chi: { nom: "Chimie", ch: { cinetique: "Cinétique chimique", ph: "Acides, bases et pH", equilibre: "État d'équilibre", dosage: "Dosages", sens: "Évolution spontanée", piles: "Piles", ester: "Estérification, hydrolyse", controle: "Contrôle de l'évolution", bases: "Moles, formules" } },
+  mat: { nom: "Mathématiques", ch: { suites: "Suites numériques", fonctions: "Continuité, dérivation", lnexp: "Logarithme, exponentielle", equadiff: "Équations différentielles", integrales: "Calcul intégral", espace: "Géométrie dans l'espace", complexes: "Nombres complexes", probas: "Probabilités", logique: "Logique, dénombrement" } }
 };
 const FAMILLES = [];
 
