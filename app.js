@@ -95,17 +95,46 @@ db.recues = db.recues || [];
 const echap = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const titre = h => echap(h.nom || "Sujet sur mesure"), trouver = k => k[0] === "r" ? db.recues.find(h => "r" + h.d === k) : db.hist.find(h => String(h.d) === k);
 const flux = async (o, T) => new Uint8Array(await new Response(new Blob([o]).stream().pipeThrough(new T("deflate-raw"))).arrayBuffer());
+const paquet = (h, p) => ({ p, d: h.d, nom: h.nom, mode: h.mode, ok: h.ok, n: h.n, s: sur40(h), reel: h.reel, part: h.part, dur: h.dur, c: h.c });
 async function lien(h, p) {
-  const o = await flux(JSON.stringify({ p, d: h.d, nom: h.nom, mode: h.mode, ok: h.ok, n: h.n, s: h.s, reel: h.reel, part: h.part, dur: h.dur, c: h.c }), CompressionStream);
+  const o = await flux(JSON.stringify(paquet(h, p)), CompressionStream);
   return location.origin + location.pathname + "#recu=" + btoa(String.fromCharCode(...o)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+function propre(o) { // copie venue d'ailleurs : chaque champ est borné, les questions sont recréées d'ici
+  const nb = (x, max) => Math.min(max, Math.max(0, Number(x) || 0)), qs = decoder(o.c); if (!qs.length) return null;
+  return { p: String(o.p || "Ami").slice(0, 30), d: Math.floor(nb(o.d, 8e15)), nom: o.nom ? String(o.nom).slice(0, 60) : undefined, mode: o.mode === "blanc" ? "blanc" : "libre", ok: nb(o.ok, 80), n: nb(o.n, 80), s: nb(o.s, 40), dur: nb(o.dur, 1e6), c: coder(qs), ...(o.reel ? { reel: 1 } : {}), ...(o.part ? { part: 1 } : {}) };
 }
 async function recevoir(t) {
   try {
     const b = Uint8Array.from(atob(t.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0)), o = JSON.parse(new TextDecoder().decode(await flux(b, DecompressionStream)));
-    const nb = (x, max) => Math.min(max, Math.max(0, Number(x) || 0)), qs = decoder(o.c); if (!qs.length) throw 0;
-    const h = { p: String(o.p || "Ami").slice(0, 30), d: Math.floor(nb(o.d, 8e15)), nom: o.nom ? String(o.nom).slice(0, 60) : undefined, mode: o.mode === "blanc" ? "blanc" : "libre", ok: nb(o.ok, 80), n: nb(o.n, 80), s: nb(o.s, 40), dur: nb(o.dur, 1e6), c: coder(qs), ...(o.reel ? { reel: 1 } : {}), ...(o.part ? { part: 1 } : {}) };
+    const h = propre(o); if (!h) throw 0;
     db.recues = [...db.recues.filter(x => x.d !== h.d), h].slice(-200); sauver(); history.replaceState(null, "", "#copies/r" + h.d); page();
   } catch { history.replaceState(null, "", "#copies"); page(); app.insertAdjacentHTML("afterbegin", `<p class="rouge"><b>Ce lien de copie est incomplet. Demande à le recevoir à nouveau.</b></p>`) }
+}
+/* ---- synchronisation : chaque copie rendue part vers le groupe, celles des autres arrivent ici ---- */
+const groupe = () => db.groupe && db.base && db.nom, SCRIPT = "https://script.google.com/macros/s/";
+let enCours = null, etatSync = "";
+const synchro = () => enCours || (enCours = echanger().finally(() => enCours = null));
+async function echanger() {
+  if (!groupe()) return;
+  const G = db.groupe, P = db.nom, lot = db.hist.filter(h => h.c && h.env !== G).slice(0, 100);
+  try {
+    const r = await fetch(SCRIPT + db.base + "/exec", { method: "POST", body: JSON.stringify({ code: G, prenom: P, copies: lot.map(h => paquet(h, P)) }) });
+    if (!r.ok) throw 0; const t = await r.json(); if (!Array.isArray(t)) throw 0; lot.forEach(h => h.env = G);
+    const miens = new Set(db.hist.map(h => h.d)), vues = new Map(db.recues.map(h => [h.d, h]));
+    for (const o of t) { if (miens.has(o.d)) continue; const h = propre(o); if (!h) continue; vues.set(h.d, h);
+      if (h.p === P && h.mode === "blanc" && h.n >= 40 && decoder(h.c).filter(q => q.c !== null).length >= h.n / 2) { const k = jour(h.d); db.jours[k] = Math.max(db.jours[k] ?? 0, h.s) } } // mon sujet fait sur un autre appareil
+    db.recues = [...vues.values()].sort((a, b) => a.d - b.d).slice(-500); etatSync = "ok"; sauver();
+    if (db.hist.some(h => h.c && h.env !== G)) setTimeout(synchro, 500);
+  } catch { etatSync = "echec" }
+  const k = location.hash.slice(1); if ($("#haut nav") && !$("dialog[open]") && ["copies", "calendrier"].includes(k)) page();
+}
+function rejoindre(code) {
+  history.replaceState(null, "", "#copies"); page(); const [, secret, base] = code.match(/^([0-9a-f]{32})\.([\w-]{20,200})$/) || []; if (!base) return;
+  const D = $("#env"); D.innerHTML = `<h2>Partager mes copies</h2><p class="doux">Tes sujets rendus arriveront tout seuls chez les personnes qui ont ce lien, et les leurs chez toi.</p><label>Ton prénom<input id="env-p" maxlength="30" autocomplete="given-name" value="${echap(db.nom || "")}"></label><div class="row"><button id="env-x">Annuler</button><button class="fort" id="env-ok">Activer</button></div>`;
+  $("#env-x").onclick = () => D.close();
+  $("#env-ok").onclick = () => { const p = $("#env-p").value.trim(); if (!p) return $("#env-p").focus(); db.nom = p; db.groupe = secret; db.base = base; sauver(); D.close(); synchro() };
+  D.showModal();
 }
 function envoyer(h) {
   const D = $("#env"), txt = () => `${h.nom || "Sujet de médecine"} : ${dec(sur40(h))}/40. Ma copie corrigée : `;
@@ -127,10 +156,10 @@ function actions(h) { $$("[data-pdf]").forEach(b => b.onclick = () => { const [k
 function copies(k) {
   const h = k && trouver(k); if (h && h.c) return resultats(h, k);
   const li = (h, r) => { const k = (r ? "r" : "") + h.d; return `<li><div>${h.c ? `<a href="#copies/${k}">${titre(h)}</a>` : `<b>${titre(h)}</b>`}<small>${date(h.d)}${h.part ? ", erreurs seulement" : ""}</small></div><b>${dec(sur40(h))}/40</b><div class="row">${h.c ? `<button data-pdf="${k}:0">Sujet PDF</button><button data-pdf="${k}:1">Corrigé PDF</button>` : ""}</div></li>` };
-  const liste = (t, r) => `<ul class="copies">${[...t].sort((a, b) => b.d - a.d).map(h => li(h, r)).join("")}</ul>`, noms = [...new Set(db.recues.map(h => h.p))];
-  app.innerHTML = `<h1>${noms.length ? "Mes copies" : "Copies"}</h1>${db.hist.length ? liste(db.hist) : `<p>Rends un premier sujet : il apparaîtra ici avec son corrigé.</p>`}${noms.map(p => `<section><h2>Copies de ${echap(p)}</h2>${liste(db.recues.filter(h => h.p === p), 1)}</section>`).join("")}
-  <p class="doux haut">Chaque appareil garde ses propres copies. Pour montrer la tienne à quelqu'un, ouvre-la puis touche « Envoyer ».</p>`;
-  actions();
+  const liste = t => `<ul class="copies">${[...t].sort((a, b) => b.d - a.d).map(h => li(h, db.recues.includes(h))).join("")}</ul>`, ailleurs = groupe() ? db.recues.filter(h => h.p === db.nom) : [], noms = [...new Set(db.recues.filter(h => !ailleurs.includes(h)).map(h => h.p))];
+  app.innerHTML = `<h1>${noms.length ? "Mes copies" : "Copies"}</h1>${db.hist.length + ailleurs.length ? liste([...db.hist, ...ailleurs]) : `<p>Rends un premier sujet : il apparaîtra ici avec son corrigé.</p>`}${noms.map(p => `<section><h2>Copies de ${echap(p)}</h2>${liste(db.recues.filter(h => h.p === p))}</section>`).join("")}
+  ${groupe() ? `<p class="doux haut">${etatSync === "echec" ? "Synchronisation impossible pour l'instant. Nouvel essai à la prochaine ouverture." : `Copies partagées automatiquement, sous le prénom ${echap(db.nom)}.`} <button class="lien" id="inviter">Copier le lien privé du groupe</button></p>` : `<p class="doux haut">Chaque appareil garde ses propres copies. Pour montrer la tienne à quelqu'un, ouvre-la puis touche « Envoyer ».</p>`}`;
+  actions(); if ($("#inviter")) $("#inviter").onclick = async () => { const u = location.origin + location.pathname + "#groupe=" + db.groupe + "." + db.base; try { await navigator.clipboard.writeText(u); $("#inviter").textContent = "Lien copié" } catch { prompt("Copie ce lien :", u) } };
 }
 
 /* ---- calendrier et alerte ---- */
@@ -210,7 +239,7 @@ function entrainement() {
 /* ---- navigation ---- */
 const PAGES = { "": ["S'entraîner", entrainement], copies: ["Copies", copies], calendrier: ["Calendrier", calendrier], chiffres: ["Chiffres", chiffres] };
 function page() {
-  clearInterval(tic); onkeydown = null; const [k, sous] = location.hash.slice(1).split("/"); if (k.startsWith("recu=")) return recevoir(location.hash.slice(6)); const p = Object.hasOwn(PAGES, k) ? k : "";
+  clearInterval(tic); onkeydown = null; const [k, sous] = location.hash.slice(1).split("/"); if (k.startsWith("recu=")) return recevoir(location.hash.slice(6)); if (k.startsWith("groupe=")) return rejoindre(k.slice(7)); const p = Object.hasOwn(PAGES, k) ? k : "";
   $("#haut").innerHTML = `<nav>${Object.entries(PAGES).map(([h, [t]]) => `<a href="#${h}" ${h === p ? 'aria-current="page"' : ""}>${t}</a>`).join("")}${p ? alerte() : (alerte(), "")}</nav>`;
   PAGES[p][1](sous); $$("[data-complet]").forEach(b => b.onclick = complet);
 }
@@ -264,7 +293,7 @@ function terminer(temps) {
   const compte = S.mode === "blanc" && S.qs.length >= 40, valide = compte && S.qs.filter(q => q.c !== null).length >= S.qs.length / 2;
   if (valide) db.jours[k] = Math.max(db.jours[k] ?? 0, s);
   db.hist.push({ d: t, mode: S.mode, nom: S.nom, ok, n: S.qs.length, s, dur: Math.round(Math.min(S.mode === "blanc" ? DUREE : 1e9, (t - S.t0) / 1000)), c: coder(S.qs), ...(S.reel ? { reel: 1 } : {}), ...(temps ? { fin: 1 } : {}) }); if (db.hist.length > 300) db.hist.shift();
-  db.cur = null; sauver(); location.hash === "#copies/" + t ? page() : location.hash = "copies/" + t;
+  db.cur = null; sauver(); synchro(); location.hash === "#copies/" + t ? page() : location.hash = "copies/" + t;
 }
 function resultats(h, k) {
   const S = { qs: decoder(h.c), reel: h.reel }, B = bareme(S), note = sur40(h), recue = k[0] === "r", entier = !h.part, compte = h.mode === "blanc" && h.n >= 40, vides = S.qs.filter(q => q.c === null).length;
@@ -276,6 +305,6 @@ function resultats(h, k) {
   <section><div class="tb"><h2>Corrections</h2>${faux && faux < S.qs.length ? `<label class="filtre"><input type="checkbox" id="filtre"> Seulement les erreurs</label>` : ""}</div>${S.qs.map((q, i) => `<details class="${q.c === q.a ? "bon" : ""}"><summary><b class="${q.c === q.a ? "vert" : "rouge"}">${q.c === q.a ? "Juste" : q.c === null ? "Vide" : "Faux"}</b><div>${i + 1}. ${q.q} ${origine(q)}</div></summary><div class="in">${figures(q)}${options(q, 1, 0)}<div class="corr">${correction(q)}</div></div></details>`).join("")}</section>`;
   actions(h); if ($("#envoi")) $("#envoi").onclick = () => envoyer(h); if ($("#filtre")) $("#filtre").onchange = e => $$("details.bon").forEach(d => d.hidden = e.target.checked);
 }
-sauver(); db.cur && db.cur.mode === "blanc" && !reste() ? terminer(true) : db.cur && !location.hash.startsWith("#recu=") ? seance() : page(); notifier();
-document.addEventListener("visibilitychange", () => { if (!document.hidden && $("#haut nav")) { notifier(); if (db.vuLe !== jour()) { db.vuLe = jour(); page() } } });
+sauver(); db.cur && db.cur.mode === "blanc" && !reste() ? terminer(true) : db.cur && !/^#(recu|groupe)=/.test(location.hash) ? seance() : page(); notifier(); synchro();
+document.addEventListener("visibilitychange", () => { if (!document.hidden && $("#haut nav")) { notifier(); synchro(); if (db.vuLe !== jour()) { db.vuLe = jour(); page() } } });
 }
