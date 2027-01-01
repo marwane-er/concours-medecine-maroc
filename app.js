@@ -1,5 +1,5 @@
 {
-const CLE = "concours-med-1", DUREE = 7200, REPETER = 3, CIBLE = 38, L = "ABCDE", VERSION = 3;
+const CLE = "concours-med-1", DUREE = 7200, REPETER = 3, CIBLE = 38, L = "ABCDE", VERSION = 4;
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)], app = $("#app");
 let db = { err: {}, vus: {}, hist: [], stat: {}, cur: null, sel: [], mode: "blanc", n: 20, jours: {}, heure: "18:00" };
 try { Object.assign(db, JSON.parse(localStorage.getItem(CLE)) || {}) } catch {}
@@ -9,8 +9,8 @@ const MATS = Object.keys(MATIERES), PROG = Object.keys(CH).filter(c => !HORS.inc
 const FAM = Object.fromEntries(FAMILLES.map(f => [f.id, f]));
 const jour = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` };
 for (const id in db.err) if (!FAM[id]) delete db.err[id];
-if (db.v !== VERSION) { // passage à la nouvelle version : aucun chapitre coché d'office, calendrier rempli avec l'historique
-  db.v = VERSION; if (db.sel && db.sel.length >= PROG.length) db.sel = [];
+if (!(db.v >= 3)) { // passage à la nouvelle version : aucun chapitre coché d'office, calendrier rempli avec l'historique
+  if (db.sel && db.sel.length >= PROG.length) db.sel = [];
   for (const h of db.hist) if (h.mode === "blanc" && h.n >= 40) { const k = jour(h.d); db.jours[k] = Math.max(db.jours[k] || 0, sur40(h)) }
   db.debut = Object.keys(db.jours).sort()[0] || jour();
 }
@@ -38,7 +38,7 @@ function bareme(S) {
 function variante(f, deja) {
   const vus = db.vus[f.id] || (db.vus[f.id] = []); let q, secours;
   for (let i = 0; i < 60; i++) {
-    q = fabriquer(f, f.annale || f.n ? vus.length + i : Math.floor(Math.random() * 1e6));
+    const g = f.annale || f.n ? vus.length + i : Math.floor(Math.random() * 1e6); q = { ...fabriquer(f, g), g };
     if (deja.has(cle(f, q))) continue;
     secours = f.annale && secours || q; if (!vus.includes(empreinte(cle(f, q)))) break;
   }
@@ -68,7 +68,70 @@ function ouvrir(mode, qs, plus = {}) {
 }
 const debut = f => db.cur ? confirmer("La séance en cours sera abandonnée, sans être notée.", "Abandonner et commencer", f) : f();
 const complet = () => debut(() => ouvrir("blanc", composer(PROG, 56), { nom: "Sujet complet" }));
-const annale = id => debut(() => ouvrir("blanc", ranger(SUJETS[id].ids.map(x => { const q = fabriquer(FAM[x], 0), v = db.vus[x] || (db.vus[x] = []), h = empreinte(cle(FAM[x], q)); if (!v.includes(h)) v.push(h); return q })), { nom: SUJETS[id].nom, reel: 1 }));
+const annale = id => debut(() => ouvrir("blanc", ranger(SUJETS[id].ids.map(x => { const q = { ...fabriquer(FAM[x], 0), g: 0 }, v = db.vus[x] || (db.vus[x] = []), h = empreinte(cle(FAM[x], q)); if (!v.includes(h)) v.push(h); return q })), { nom: SUJETS[id].nom, reel: 1 }));
+
+/* ---- copies : chaque question est notée « notion.graine.réponse.contrôle » et recréée à l'identique ---- */
+const controle = (f, q) => ((empreinte(cle(f, q)) >>> 0) % 46656).toString(36);
+const coder = qs => qs.filter(q => q.g !== undefined).map(q => [q.id, q.g.toString(36), q.c === null ? "_" : q.c < 0 ? "x" : L[q.c], controle(FAM[q.id], q)].join(".")).join("~");
+function decoder(c) { // ne lit que des identifiants connus : rien d'autre ne vient du lien
+  return String(c || "").split("~").slice(0, 80).map(x => {
+    const [id, g, r, k] = x.split("."), f = Object.hasOwn(FAM, id) && FAM[id], n = parseInt(g, 36); if (!f || !(n >= 0 && n < 1e7)) return null;
+    const q = { ...fabriquer(f, n), g: n }, a = L.indexOf(r); return controle(f, q) === k ? { ...q, c: r === "x" ? -1 : r.length === 1 && a >= 0 && a < q.o.length ? a : null, vu: 1 } : null;
+  }).filter(Boolean);
+}
+const graine = (f, ok) => { for (let g = 0; g < (f.annale || f.n ? 80 : 20000); g++) { const q = { ...fabriquer(f, g), g }; if (ok(q)) return q } };
+if (db.v < 4 || !db.v) { // anciennes copies : seules les erreurs, ou l'annale entière, peuvent être retrouvées
+  for (const h of db.hist) {
+    if (h.c) continue;
+    const rate = id => db.err[id] && db.err[id].t === h.d && db.err[id].r === REPETER, S0 = Object.values(SUJETS).find(s => s.nom === h.nom && s.ids.length === h.n), S = S0 && S0.ids.filter(rate).length === h.n - h.ok && S0;
+    const qs = S ? S.ids.map(id => { const q = { ...fabriquer(FAM[id], 0), g: 0 }; return { ...q, c: rate(id) ? -1 : q.a } })
+      : Object.keys(db.err).filter(rate).map(id => { const v = (db.vus[id] || []).slice(-1)[0], q = graine(FAM[id], q => empreinte(cle(FAM[id], q)) === v); return q && { ...q, c: -1 } }).filter(Boolean);
+    if (qs.length) { h.c = coder(ranger(qs)); if (S) h.reel = 1; else if (qs.length < h.n) h.part = 1 }
+  }
+  if (db.cur) db.cur.qs = db.cur.qs.map(q => q.g !== undefined ? q : { ...q, g: (graine(FAM[q.id], x => x.q === q.q && x.o.join() === q.o.join()) || {}).g });
+  db.v = VERSION;
+}
+db.recues = db.recues || [];
+const echap = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const titre = h => echap(h.nom || "Sujet sur mesure"), trouver = k => k[0] === "r" ? db.recues.find(h => "r" + h.d === k) : db.hist.find(h => String(h.d) === k);
+const flux = async (o, T) => new Uint8Array(await new Response(new Blob([o]).stream().pipeThrough(new T("deflate-raw"))).arrayBuffer());
+async function lien(h, p) {
+  const o = await flux(JSON.stringify({ p, d: h.d, nom: h.nom, mode: h.mode, ok: h.ok, n: h.n, s: h.s, reel: h.reel, part: h.part, dur: h.dur, c: h.c }), CompressionStream);
+  return location.origin + location.pathname + "#recu=" + btoa(String.fromCharCode(...o)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+async function recevoir(t) {
+  try {
+    const b = Uint8Array.from(atob(t.replaceAll("-", "+").replaceAll("_", "/")), c => c.charCodeAt(0)), o = JSON.parse(new TextDecoder().decode(await flux(b, DecompressionStream)));
+    const nb = (x, max) => Math.min(max, Math.max(0, Number(x) || 0)), qs = decoder(o.c); if (!qs.length) throw 0;
+    const h = { p: String(o.p || "Ami").slice(0, 30), d: Math.floor(nb(o.d, 8e15)), nom: o.nom ? String(o.nom).slice(0, 60) : undefined, mode: o.mode === "blanc" ? "blanc" : "libre", ok: nb(o.ok, 80), n: nb(o.n, 80), s: nb(o.s, 40), dur: nb(o.dur, 1e6), c: coder(qs), ...(o.reel ? { reel: 1 } : {}), ...(o.part ? { part: 1 } : {}) };
+    db.recues = [...db.recues.filter(x => x.d !== h.d), h].slice(-200); sauver(); history.replaceState(null, "", "#copies/r" + h.d); page();
+  } catch { history.replaceState(null, "", "#copies"); page(); app.insertAdjacentHTML("afterbegin", `<p class="rouge"><b>Ce lien de copie est incomplet. Demande à le recevoir à nouveau.</b></p>`) }
+}
+function envoyer(h) {
+  const D = $("#env"), txt = () => `${h.nom || "Sujet de médecine"} : ${dec(sur40(h))}/40. Ma copie corrigée : `;
+  D.innerHTML = `<h2>Envoyer cette copie</h2><p class="doux">La personne qui ouvre le lien voit la note, les réponses et les corrections.</p><label>Ton prénom<input id="env-p" maxlength="30" autocomplete="given-name" value="${echap(db.nom || "")}"></label><div class="row"><button id="env-x">Fermer</button><button id="env-c">Copier le lien</button><a class="btn fort" id="env-w" target="_blank" rel="noopener">WhatsApp</a></div>`;
+  let u = ""; const maj = async () => { db.nom = $("#env-p").value.trim(); sauver(); u = await lien(h, db.nom || "Ami"); $("#env-w").href = "https://wa.me/?text=" + encodeURIComponent(txt() + u) };
+  $("#env-p").oninput = maj; $("#env-x").onclick = () => D.close(); maj(); D.showModal();
+  $("#env-c").onclick = async () => { try { await navigator.clipboard.writeText(u); $("#env-c").textContent = "Lien copié" } catch { prompt("Copie ce lien :", u) } };
+}
+async function pdf(h, corrige) { // mise en page d'impression, à enregistrer en PDF
+  const S = { qs: decoder(h.c), reel: h.reel }, w = poids(S), d = new Date(h.d).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" }); let m = "";
+  $("#impr").innerHTML = `<h1>${titre(h)}</h1><p>${corrige ? `Corrigé. ${h.p ? echap(h.p) + ", " : ""}${d}, note ${dec(sur40(h))}/40` : `Sujet du ${d}. ${S.qs.length} questions, une seule bonne réponse par question`}${h.part ? ". Questions ratées seulement" : ""}</p>` + S.qs.map((q, i) => {
+    const M = CH[q.ch].m, t = M === m ? "" : `<h2>${MATIERES[m = M].nom}</h2>`, c = q.c === q.a ? "Juste" : q.c === null ? "Sans réponse" : q.c < 0 ? "Faux" : `Faux, réponse donnée : ${L[q.c]}`;
+    return `${t}<article><div class="bloc"><p><b>${i + 1}.</b> ${q.q} <small>(${h.part ? "" : dec(w(q), 2) + " pt, "}${echap(q.src)})</small></p>${figures(q)}<ol>${q.o.map((o, k) => `<li class="${corrige && k === q.a ? "b" : ""}"><b>${L[k]}</b> ${o}</li>`).join("")}</ol></div>${corrige ? `<p><b>Réponse ${L[q.a]}.</b> ${c}.</p>${correction(q)}` : ""}</article>`;
+  }).join("");
+  await Promise.all($$("#impr img").map(i => i.decode().catch(() => {})));
+  const t = document.title; document.title = `${corrige ? "Corrigé" : "Sujet"} ${h.nom || "médecine"} ${jour(h.d)}`; window.print(); setTimeout(() => document.title = t, 1500);
+}
+function actions(h) { $$("[data-pdf]").forEach(b => b.onclick = () => { const [k, c] = b.dataset.pdf.split(":"); pdf(h || trouver(k), c === "1") }) }
+function copies(k) {
+  const h = k && trouver(k); if (h && h.c) return resultats(h, k);
+  const li = (h, r) => { const k = (r ? "r" : "") + h.d; return `<li><div>${h.c ? `<a href="#copies/${k}">${titre(h)}</a>` : `<b>${titre(h)}</b>`}<small>${date(h.d)}${h.part ? ", erreurs seulement" : ""}</small></div><b>${dec(sur40(h))}/40</b><div class="row">${h.c ? `<button data-pdf="${k}:0">Sujet PDF</button><button data-pdf="${k}:1">Corrigé PDF</button>` : ""}</div></li>` };
+  const liste = (t, r) => `<ul class="copies">${[...t].sort((a, b) => b.d - a.d).map(h => li(h, r)).join("")}</ul>`, noms = [...new Set(db.recues.map(h => h.p))];
+  app.innerHTML = `<h1>${noms.length ? "Mes copies" : "Copies"}</h1>${db.hist.length ? liste(db.hist) : `<p>Rends un premier sujet : il apparaîtra ici avec son corrigé.</p>`}${noms.map(p => `<section><h2>Copies de ${echap(p)}</h2>${liste(db.recues.filter(h => h.p === p), 1)}</section>`).join("")}
+  <p class="doux haut">Chaque appareil garde ses propres copies. Pour montrer la tienne à quelqu'un, ouvre-la puis touche « Envoyer ».</p>`;
+  actions();
+}
 
 /* ---- calendrier et alerte ---- */
 const fait = (k = jour()) => db.jours[k] !== undefined;
@@ -97,7 +160,7 @@ function calendrier() {
   <div class="cal">${["L", "M", "M", "J", "V", "S", "D"].map(j => `<small>${j}</small>`).join("")}${"<i></i>".repeat(vide)}${Array.from({ length: nb }, (_, i) => { const k = `${mois}-${String(i + 1).padStart(2, "0")}`, f = fait(k), r = !f && k < auj && k >= db.debut; return `<div class="${f ? "f" : r ? "r" : ""} ${k === auj ? "auj" : ""}" title="${f ? dec(db.jours[k]) + "/40" : r ? "Manqué" : ""}"><span>${i + 1}</span>${f ? `<b>${dec(db.jours[k], 0)}</b>` : r ? "<b>✕</b>" : ""}</div>` }).join("")}</div>
   ${faits || n ? `<p class="doux">${pl(faits, "jour")} fait${faits > 1 ? "s" : ""}${n ? `, ${pl(n, "manqué")}` : ""}. Le chiffre est ta note sur 40.</p>` : ""}</div>
   <div><h2>Rappel quotidien</h2><div class="row" style="margin:10px 0"><input type="time" id="heure" aria-label="Heure du rappel" value="${db.heure}"><button id="ics">Ajouter à mon agenda</button></div>${peut ? `<button class="lien" id="notif">Activer aussi les alertes du navigateur</button>` : ""}
-  ${db.hist.length ? `<h2 class="haut">Dernières notes</h2><ul class="notes">${db.hist.slice(-8).reverse().map(h => `<li><span>${h.nom || "Sur mesure"}<small>${date(h.d)}</small></span><b>${dec(sur40(h))}/40</b></li>`).join("")}</ul>` : ""}</div></div>`;
+  ${db.hist.length ? `<p class="haut"><a href="#copies">Voir mes copies et corrigés</a></p>` : ""}</div></div>`;
   const bouge = d => { mois = jour(new Date(A, M0 - 1 + d, 1, 12)).slice(0, 7); calendrier() };
   $("#avant").onclick = () => bouge(-1); $("#apres").onclick = () => bouge(1); $("#ics").onclick = ics;
   $("#heure").onchange = e => { if (e.target.value) { db.heure = e.target.value; delete db.notif; sauver() } };
@@ -107,13 +170,11 @@ function calendrier() {
 /* ---- le concours en chiffres ---- */
 function chiffres() {
   const src = (u, t) => `<a href="${u}" target="_blank" rel="noopener">${t}</a>`;
-  const V = [["Tanger", 450, 52], ["Rabat", 1020, 124], ["Casablanca", 680, 112], ["Fès", 650, 82], ["Agadir", 460, 63], ["Béni Mellal", 240, 35], ["Laâyoune", 260, 30], ["Errachidia", 200, 16], ["Guelmim", 140, 13]];
-  app.innerHTML = `<h1>Médecine à Tanger</h1>
-  <div class="chiffres"><div><b>450</b><span>places en 2026</span></div><div><b>52<sup>e</sup></b><span>de la liste d'attente déjà appelé au 4 août 2025</span></div><div><b>12/20</b><span>pour passer l'écrit en 2026</span></div></div>
-  <div class="deux egal"><section><h2>Par ville</h2><table class="hist"><tr><th>Ville</th><th>Places 2026</th><th>Liste d'attente 2025</th></tr>${V.map(([v, p, r], i) => `<tr class="${i ? "" : "moi"}"><td>${v}</td><td>${p}</td><td>${r}<sup>e</sup></td></tr>`).join("")}</table><p class="doux">Dernier rang appelé au 4 août 2025. Les appels ont continué en septembre.</p></section>
-  <section><h2>Par année, tout le Maroc</h2><table class="hist"><tr><th>Année</th><th>Places</th><th>Seuil</th></tr><tr><td>2026</td><td>7 340</td><td>12/20</td></tr><tr><td>2025</td><td>6 511</td><td>12/20</td></tr><tr><td>2024</td><td>≈ 5 500</td><td>13/20</td></tr><tr><td>2023</td><td>≈ 4 865</td><td>12/20</td></tr><tr><td>2022</td><td>4 129</td><td>12/20</td></tr></table><p class="doux">Médecine, pharmacie et dentaire. Candidats : 48 079 présents en 2022, environ 109 700 inscrits en 2024 (chiffre non officiel).</p></section></div>
-  <details class="sobre"><summary>Barème et sources</summary><p>Sujet national 2023 : 56 QCM en 2 h, 14 par matière, coefficients égaux, une réponse fausse vaut 0. Coche donc toujours une réponse. Sous 3/20 dans une matière, c'est éliminatoire d'après des guides récents. L'admission se fait au classement : 38/40 est ton objectif, pas un seuil officiel.</p>
-  <p>Sources : ${src("https://www.tawjihnet.net/listes-dattente-medecine-pharmacie-dentaire-2025-2026/", "listes d'attente 2025")} (rangs calculés entre les affichages du 21 juillet et du 4 août), ${src("https://borjalaailm.com/liste-attente-medecine/", "places par ville")}, ${src("https://fr.le360.ma/politique/triche-au-concours-de-medecine-miraoui-promet-un-durcissement-des-sanctions-264843/", "Le360 2022")}, ${src("https://fr.hespress.com/429554-concours-de-medecine-plus-de-6-500-places-ouvertes-pour-2025-26.html", "Hespress 2025")}, ${src("https://concourspret.com/blog/guide-concours-medecine-2026", "ConcoursPrêt")}, Le Matin 2026.</p></details>`;
+  app.innerHTML = `<div class="top"><p>Pour entrer en médecine à Tanger, vise le</p><h1>top 450</h1><p>sur environ 5 400 candidats convoqués à l'écrit</p>
+  <div class="douze" role="img" aria-label="Une place pour douze candidats">${"<i></i>".repeat(12)}</div><p><b>1 candidat sur 12</b> est pris.</p></div>
+  <p class="doux">Même proportion dans tout le Maroc en 2022 : 48 079 candidats pour 4 129 places.</p>
+  <details class="sobre"><summary>Barème et sources</summary><p>56 QCM en 2 h, 14 par matière, coefficients égaux. Une réponse fausse vaut 0 : coche toujours une réponse. L'admission se fait au classement : 38/40 est ton objectif, pas un seuil officiel.</p>
+  <p>5 431 convoqués à Tanger en 2025, toutes filières (${src("https://fmpt.ac.ma/website/wp-content/uploads/2025/07/LISTE-DES-CANDIDATS-PRESELECTIONNEES-POUR-LE-CONCOURS-COMMUN-DACCES-AUX-FILIERES-DE-MEDECINE-PHARMACIE-ET-MEDECINE-DENTAIRE-2025-2026.pdf", "liste de la faculté")}). 450 places de médecine en 2026 (${src("https://borjalaailm.com/liste-attente-medecine/", "places par ville")}). Maroc 2022 : ${src("https://fr.le360.ma/politique/triche-au-concours-de-medecine-miraoui-promet-un-durcissement-des-sanctions-264843/", "Le360")}.</p></details>`;
 }
 
 /* ---- s'entraîner ---- */
@@ -147,11 +208,11 @@ function entrainement() {
 }
 
 /* ---- navigation ---- */
-const PAGES = { "": ["S'entraîner", entrainement], calendrier: ["Calendrier", calendrier], chiffres: ["Chiffres", chiffres] };
+const PAGES = { "": ["S'entraîner", entrainement], copies: ["Copies", copies], calendrier: ["Calendrier", calendrier], chiffres: ["Chiffres", chiffres] };
 function page() {
-  clearInterval(tic); onkeydown = null; const k = location.hash.slice(1), p = PAGES[k] ? k : "";
+  clearInterval(tic); onkeydown = null; const [k, sous] = location.hash.slice(1).split("/"); if (k.startsWith("recu=")) return recevoir(location.hash.slice(6)); const p = Object.hasOwn(PAGES, k) ? k : "";
   $("#haut").innerHTML = `<nav>${Object.entries(PAGES).map(([h, [t]]) => `<a href="#${h}" ${h === p ? 'aria-current="page"' : ""}>${t}</a>`).join("")}${p ? alerte() : (alerte(), "")}</nav>`;
-  PAGES[p][1](); $$("[data-complet]").forEach(b => b.onclick = complet);
+  PAGES[p][1](sous); $$("[data-complet]").forEach(b => b.onclick = complet);
 }
 const accueil = () => { if (location.hash.slice(1)) location.hash = ""; else page(); scrollTo(0, 0) };
 addEventListener("hashchange", () => { page(); scrollTo(0, 0) });
@@ -202,19 +263,19 @@ function terminer(temps) {
   const s = Math.round(B.total * 100) / 100, k = jour(S.t0);
   const compte = S.mode === "blanc" && S.qs.length >= 40, valide = compte && S.qs.filter(q => q.c !== null).length >= S.qs.length / 2;
   if (valide) db.jours[k] = Math.max(db.jours[k] ?? 0, s);
-  db.hist.push({ d: t, mode: S.mode, nom: S.nom, ok, n: S.qs.length, s }); if (db.hist.length > 100) db.hist.shift();
-  db.cur = null; sauver(); resultats(S, B, ok, temps, t, compte, valide);
+  db.hist.push({ d: t, mode: S.mode, nom: S.nom, ok, n: S.qs.length, s, dur: Math.round(Math.min(S.mode === "blanc" ? DUREE : 1e9, (t - S.t0) / 1000)), c: coder(S.qs), ...(S.reel ? { reel: 1 } : {}), ...(temps ? { fin: 1 } : {}) }); if (db.hist.length > 300) db.hist.shift();
+  db.cur = null; sauver(); location.hash === "#copies/" + t ? page() : location.hash = "copies/" + t;
 }
-function resultats(S, B, ok, temps, t, compte, valide) {
-  const faux = new Set(S.qs.filter(q => q.c !== q.a).map(q => q.id)).size, manque = CIBLE - B.total, bas = Object.entries(B.par).filter(([, p]) => p.s < 3).map(([m]) => MATIERES[m].nom);
-  $("#haut").innerHTML = ""; alerte();
-  app.innerHTML = `<h1>${temps ? "Temps écoulé, copie ramassée" : "Copie corrigée"}</h1><div class="res"><div><div class="note">${dec(B.total)}<small>/40</small></div><p class="${manque <= 0 ? "vert" : "rouge"}"><b>${manque <= 0 ? `Objectif de ${CIBLE}/40 atteint` : `Il manque ${dec(manque)} point${manque >= 2 ? "s" : ""} pour ${CIBLE}/40`}</b></p><p class="doux">${ok} sur ${S.qs.length} en ${hms(Math.min(S.mode === "blanc" ? DUREE : 1e9, (t - S.t0) / 1000))}</p></div>
-  <div>${Object.entries(B.par).map(([m, p]) => `<div class="jauge"><span>${MATIERES[m].nom}</span><div><i style="width:${5 * p.s}%"></i></div><b>${dec(p.s)}/20</b></div>`).join("")}</div></div>
-  ${bas.length ? `<p class="rouge"><b>Sous 3/20 en ${bas.join(", ")} : note éliminatoire.</b></p>` : ""}${compte && !valide ? `<p class="rouge"><b>Jour non validé : réponds à au moins la moitié des questions.</b></p>` : ""}
-  <div class="row"><button class="fort" id="acc">Accueil</button>${faux ? `<span class="doux">${pl(faux, "question")} à revoir, dans tes ${REPETER} prochains sujets sur ces chapitres</span>` : ""}</div>
-  <section><div class="tb"><h2>Corrections</h2>${faux && faux < S.qs.length ? `<label class="filtre"><input type="checkbox" id="filtre"> Seulement mes erreurs</label>` : ""}</div>${S.qs.map((q, i) => `<details class="${q.c === q.a ? "bon" : ""}"><summary><b class="${q.c === q.a ? "vert" : "rouge"}">${q.c === q.a ? "Juste" : q.c === null ? "Vide" : "Faux"}</b><div>${i + 1}. ${q.q} ${origine(q)}</div></summary><div class="in">${figures(q)}${options(q, 1, 0)}<div class="corr">${correction(q)}</div></div></details>`).join("")}</section>`;
-  $("#acc").onclick = accueil; if ($("#filtre")) $("#filtre").onchange = e => $$("details.bon").forEach(d => d.hidden = e.target.checked); scrollTo(0, 0);
+function resultats(h, k) {
+  const S = { qs: decoder(h.c), reel: h.reel }, B = bareme(S), note = sur40(h), recue = k[0] === "r", entier = !h.part, compte = h.mode === "blanc" && h.n >= 40, vides = S.qs.filter(q => q.c === null).length;
+  const faux = new Set(S.qs.filter(q => q.c !== q.a).map(q => q.id)).size, manque = CIBLE - note, bas = entier ? Object.entries(B.par).filter(([, p]) => p.s < 3).map(([m]) => MATIERES[m].nom) : [];
+  app.innerHTML = `<h1>${recue ? "Copie de " + echap(h.p) : h.fin ? "Temps écoulé, copie ramassée" : "Copie corrigée"}</h1><p class="doux">${titre(h)}, ${date(h.d)}</p><div class="res"><div><div class="note">${dec(note)}<small>/40</small></div><p class="${manque <= 0 ? "vert" : "rouge"}"><b>${manque <= 0 ? `Objectif de ${CIBLE}/40 atteint` : `Il manque ${dec(manque)} point${manque >= 2 ? "s" : ""} pour ${CIBLE}/40`}</b></p><p class="doux">${h.ok} sur ${h.n}${h.dur ? ` en ${hms(h.dur)}` : ""}</p></div>
+  <div>${entier ? Object.entries(B.par).map(([m, p]) => `<div class="jauge"><span>${MATIERES[m].nom}</span><div><i style="width:${5 * p.s}%"></i></div><b>${dec(p.s)}/20</b></div>`).join("") : `<p>Cette copie date d'avant l'enregistrement des sujets : seules les questions ratées ont pu être retrouvées.</p>`}</div></div>
+  ${bas.length ? `<p class="rouge"><b>Sous 3/20 en ${bas.join(", ")} : note éliminatoire.</b></p>` : ""}${!recue && compte && entier && vides > h.n / 2 ? `<p class="rouge"><b>Jour non validé : réponds à au moins la moitié des questions.</b></p>` : ""}
+  <div class="row"><button data-pdf="${k}:0">Sujet PDF</button><button data-pdf="${k}:1">Corrigé PDF</button>${recue ? "" : `<button class="fort" id="envoi">Envoyer</button>`}</div>
+  <section><div class="tb"><h2>Corrections</h2>${faux && faux < S.qs.length ? `<label class="filtre"><input type="checkbox" id="filtre"> Seulement les erreurs</label>` : ""}</div>${S.qs.map((q, i) => `<details class="${q.c === q.a ? "bon" : ""}"><summary><b class="${q.c === q.a ? "vert" : "rouge"}">${q.c === q.a ? "Juste" : q.c === null ? "Vide" : "Faux"}</b><div>${i + 1}. ${q.q} ${origine(q)}</div></summary><div class="in">${figures(q)}${options(q, 1, 0)}<div class="corr">${correction(q)}</div></div></details>`).join("")}</section>`;
+  actions(h); if ($("#envoi")) $("#envoi").onclick = () => envoyer(h); if ($("#filtre")) $("#filtre").onchange = e => $$("details.bon").forEach(d => d.hidden = e.target.checked);
 }
-sauver(); db.cur && db.cur.mode === "blanc" && !reste() ? terminer(true) : db.cur ? seance() : page(); notifier();
+sauver(); db.cur && db.cur.mode === "blanc" && !reste() ? terminer(true) : db.cur && !location.hash.startsWith("#recu=") ? seance() : page(); notifier();
 document.addEventListener("visibilitychange", () => { if (!document.hidden && $("#haut nav")) { notifier(); if (db.vuLe !== jour()) { db.vuLe = jour(); page() } } });
 }
