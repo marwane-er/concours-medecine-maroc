@@ -108,7 +108,8 @@ if (db.v < 4 || !db.v) { // anciennes copies : seules les erreurs, ou l'annale e
 }
 db.recues = db.recues || [];
 const echap = t => String(t).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-const titre = h => echap(h.nom || "Sujet sur mesure"), trouver = k => k[0] === "r" ? db.recues.find(h => "r" + h.d === k) : db.hist.find(h => String(h.d) === k);
+let vues = []; // copies du compte ouvert dans la page Admin
+const titre = h => echap(h.nom || "Sujet sur mesure"), trouver = k => k[0] === "a" ? vues.find(h => "a" + h.d === k) : k[0] === "r" ? db.recues.find(h => "r" + h.d === k) : db.hist.find(h => String(h.d) === k);
 const flux = async (o, T) => new Uint8Array(await new Response(new Blob([o]).stream().pipeThrough(new T("deflate-raw"))).arrayBuffer());
 const paquet = (h, p) => ({ p, d: h.d, nom: h.nom, mode: h.mode, ok: h.ok, n: h.n, s: sur40(h), reel: h.reel, part: h.part, dur: h.dur, c: h.c });
 async function lien(h, p) {
@@ -129,7 +130,7 @@ async function recevoir(t) {
 /* ---- synchronisation : chaque copie rendue part vers le groupe, celles des autres arrivent ici ---- */
 const groupe = () => db.groupe && db.base && db.nom, SCRIPT = "https://script.google.com/macros/s/";
 let enCours = null, etatSync = "";
-const synchro = () => enCours || (enCours = echanger().finally(() => enCours = null));
+const synchro = () => enCours || (enCours = Promise.all([echanger(), echangerCompte()]).finally(() => enCours = null));
 async function echanger() {
   if (!groupe()) return;
   const G = db.groupe, P = db.nom, lot = db.hist.filter(h => h.c && h.env !== G).slice(0, 100);
@@ -143,6 +144,94 @@ async function echanger() {
     if (db.hist.some(h => h.c && h.env !== G)) setTimeout(synchro, 500);
   } catch { etatSync = "echec" }
   const k = location.hash.slice(1); if ($("#haut nav") && !$("dialog[open]") && ["copies", "calendrier"].includes(k)) page();
+}
+/* ---- compte : code reçu par mail, puis l'appareil reste connecté ---- */
+const BASE = "AKfycbzblWaY07fmolf-peasBpjGl_B6LNHKZnpC_hWewUYNPLNrjhT1UGSgViUnpBPMCBwTng";
+let comptes = false; try { comptes = localStorage.getItem("concours-comptes") === "1" } catch {}
+const appel = async o => { try { const r = await fetch(SCRIPT + BASE + "/exec", { method: "POST", body: JSON.stringify(db.compte ? { jeton: db.compte.jeton, ...o } : o) }); if (!r.ok) throw 0; return await r.json() } catch { return { erreur: "reseau" } } };
+const ERREURS = { mail: "Cette adresse mail n'est pas valable.", attends: "Trop de codes demandés. Réessaie dans une heure.", plein: "Trop d'inscriptions aujourd'hui, réessaie demain.", code: "Ce code n'est pas le bon.", expire: "Ce code n'est plus valable. Demande-en un nouveau.", session: "Ta session a expiré. Reconnecte-toi.", interdit: "Cette page est réservée à l'administrateur." };
+const erreur = r => ERREURS[r.erreur] || "Connexion impossible. Vérifie ton réseau et réessaie.";
+const ferme = () => comptes && !db.compte && db.sans !== jour(); // il faut se connecter pour continuer
+function vider() { const g = { heure: db.heure, mode: db.mode, v: VERSION }; db = { err: {}, vus: {}, hist: [], stat: {}, cur: null, sel: [], jours: {}, recues: [], debut: jour(), ...g }; sauver() }
+async function echangerCompte() {
+  const C = db.compte; if (!C) return;
+  const lot = db.hist.filter(h => h.c && h.compte !== C.email).slice(0, 100), premier = !db.lie, avant = db.et || 0;
+  const r = await appel({ action: "synchro", prenom: C.prenom, copies: lot.map(h => paquet(h)), ds: db.hist.map(h => h.d), etat: premier ? null : { t: avant, err: db.err, debut: db.debut } });
+  if (db.compte !== C) return;
+  if (r.erreur === "session") { delete db.compte; sauver(); if (!db.cur) page(); return }
+  if (!Array.isArray(r.copies)) { etatSync = "echec"; return }
+  lot.forEach(h => h.compte = C.email); C.admin = r.admin === true; C.prenom = C.prenom || r.prenom;
+  const miens = new Set(db.hist.map(h => h.d));
+  for (const o of r.copies) {
+    const h = propre(o); if (!h || miens.has(h.d)) continue; delete h.p; h.compte = C.email; db.hist.push(h); miens.add(h.d); const qs = decoder(h.c);
+    for (const q of qs) { const v = db.vus[q.id] || (db.vus[q.id] = []), e = empreinte(cle(FAM[q.id], q)); if (!v.includes(e)) v.push(e) }
+    if (h.mode === "blanc" && h.n >= 40 && (h.part || qs.filter(q => q.c !== null).length >= h.n / 2)) { const k = jour(h.d - (h.dur || 0) * 1000); db.jours[k] = Math.max(db.jours[k] ?? 0, h.s); if (k < db.debut) db.debut = k }
+  }
+  db.hist.sort((a, b) => a.d - b.d); db.recues = db.recues.filter(h => !miens.has(h.d));
+  const e = r.etat; if (e && typeof e.err === "object" && (premier || e.t > (db.et || 0))) { // erreurs à revoir venues d'un autre appareil
+    const err = premier ? { ...db.err } : {}; for (const id in e.err) { const x = e.err[id]; if (Object.hasOwn(FAM, id) && x && x.r > 0 && !(err[id] && err[id].t > x.t)) err[id] = { r: Math.min(REPETER, Math.floor(x.r) || 1), t: Number(x.t) || 0 } }
+    db.err = err; db.et = premier ? Date.now() : e.t; if (/^\d{4}-\d\d-\d\d$/.test(e.debut) && e.debut < db.debut) db.debut = e.debut;
+  }
+  db.lie = 1; db.et = db.et || Date.now(); etatSync = "ok"; sauver();
+  if (premier || db.hist.some(h => h.c && h.compte !== C.email)) setTimeout(synchro, 300);
+  if ($("#haut nav") && !$("dialog[open]") && !["compte", "admin"].includes(location.hash.slice(1).split("/")[0]) && (r.copies.length || premier)) page();
+}
+async function verifierComptes() { // le script Google sait-il gérer les comptes ?
+  if (comptes || db.compte) return; const r = await appel({ action: "version" }); if (!(r.version >= 2)) return;
+  comptes = true; try { localStorage.setItem("concours-comptes", "1") } catch {} if ($("#haut nav") && !$("dialog[open]")) page();
+}
+function connexion(mail = "", etape = 1) {
+  $("#haut").innerHTML = `<nav><b>Concours médecine Maroc</b>${boutonTheme()}</nav>`; document.title = "Concours médecine Maroc";
+  app.innerHTML = `<form class="entrer"><h1>${["", "Prépare le concours de médecine", "Entre ton code", "Comment tu t'appelles ?"][etape]}</h1>
+  <p>${["", "Annales corrigées, sujets de 56 questions et suivi de tes notes. Connecte-toi ou crée ton compte avec ton mail, sans mot de passe.", `Un code à 6 chiffres vient d'être envoyé à <b>${echap(mail)}</b>. Regarde aussi dans les spams.`, ""][etape]}</p>
+  ${etape === 1 ? `<label>Ton mail<input id="champ" type="email" autocomplete="email" maxlength="100" required value="${echap(mail)}"></label>` : etape === 2 ? `<label>Code à 6 chiffres<input id="champ" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]{6,8}" maxlength="8" required></label>` : `<label>Ton prénom<input id="champ" autocomplete="given-name" maxlength="30" required value="${echap(db.nom || "")}"></label>`}
+  <p class="rouge" id="pb" role="alert"></p><button class="fort">${["", "Recevoir mon code", "Me connecter", "Commencer"][etape]}</button>
+  ${etape === 2 ? `<button type="button" class="lien" id="retour">Changer de mail ou renvoyer un code</button>` : ""}<button type="button" class="lien" id="sans" hidden>Continuer sans compte aujourd'hui</button>
+  ${etape === 1 ? `<p class="doux">Tu resteras connecté sur cet appareil. L'administrateur du site peut voir ton mail, tes sujets et tes notes.</p>` : ""}</form>`;
+  const f = $(".entrer"), b = f.querySelector(".fort"); $("#champ").focus();
+  if ($("#retour")) $("#retour").onclick = () => connexion(mail);
+  $("#sans").onclick = () => { db.sans = jour(); sauver(); page() };
+  f.onsubmit = async ev => {
+    ev.preventDefault(); const v = $("#champ").value.trim(); if (!v) return;
+    if (etape === 3) { db.compte.prenom = v; sauver(); page(); synchro(); return }
+    b.disabled = true; $("#pb").textContent = ""; const t = b.textContent; b.textContent = "Un instant…"; const m = etape === 1 ? v.toLowerCase() : mail;
+    const r = await appel(etape === 1 ? { action: "demander", email: m } : { action: "verifier", email: m, pin: v.replace(/\s/g, "") });
+    if (!f.isConnected) return;
+    if (r.erreur) { b.disabled = false; b.textContent = t; $("#pb").textContent = erreur(r); $("#sans").hidden = !!ERREURS[r.erreur] && r.erreur !== "plein"; return }
+    if (etape === 1) return connexion(m, 2);
+    if (db.proprio && db.proprio !== r.email) vider(); // un autre élève utilisait cet appareil
+    db.proprio = r.email; db.lie = 0; db.compte = { jeton: r.jeton, email: r.email, prenom: r.prenom || "", admin: r.admin === true }; sauver();
+    if (!r.prenom) return connexion(m, 3); page(); synchro();
+  };
+}
+function compte() {
+  const C = db.compte; if (!C) return connexion();
+  app.innerHTML = `<h1>Mon compte</h1><p>${echap(C.email)}</p><label class="champ">Ton prénom<input id="pr" maxlength="30" autocomplete="given-name" value="${echap(C.prenom)}"></label>
+  <p class="doux">Tu restes connecté sur cet appareil. Tes copies, tes notes et tes erreurs à revoir te suivent sur tous tes appareils. L'administrateur du site peut voir ton mail, tes sujets et tes notes.</p>
+  <div class="row"><button id="sortir">Me déconnecter</button><button class="lien" id="suppr">Supprimer mon compte</button></div><p class="rouge" id="pb" role="alert"></p>`;
+  $("#pr").onchange = e => { const p = e.target.value.trim(); if (p) { C.prenom = p; sauver(); synchro() } };
+  const partir = async a => { const r = await appel({ action: a }); if (r.erreur && r.erreur !== "session") { $("#pb").textContent = erreur(r); return } vider(); accueil() };
+  $("#sortir").onclick = async () => {
+    await synchro(); const k = db.hist.filter(h => h.c && h.compte !== C.email).length; if (!db.compte) return accueil();
+    confirmer(`${k ? `Attention : ${pl(k, "copie")} pas encore envoyée${k > 1 ? "s" : ""} sur ton compte. ` : ""}${db.cur ? "La séance en cours sera perdue. " : ""}Tes sujets seront retirés de cet appareil ; tu les retrouveras en te reconnectant.`, "Me déconnecter", () => partir("sortir"));
+  };
+  $("#suppr").onclick = () => confirmer("Ton compte, tes copies et tes notes seront effacés définitivement, sur tous tes appareils.", "Supprimer définitivement", () => partir("supprimer"));
+}
+async function administration(id, d) {
+  if (!db.compte || !db.compte.admin) { app.innerHTML = `<p>${ERREURS.interdit}</p>`; return }
+  const ici = location.hash, k = "a" + d; if (d && trouver(k)) return resultats(trouver(k), k);
+  app.innerHTML = `<h1>Élèves</h1><p class="doux">Chargement…</p>`; const r = await appel(id ? { action: "voir", id } : { action: "tous" }); if (location.hash !== ici || !$("#haut nav")) return;
+  if (r.erreur) { app.innerHTML = `<h1>Élèves</h1><p class="rouge">${r.erreur === "inconnu" ? "Ce compte n'existe plus." : erreur(r)}</p>`; return }
+  if (!id) {
+    const t = r.comptes.sort((a, b) => b.d - a.d || b.vu - a.vu);
+    app.innerHTML = `<h1>${pl(t.length, "élève")}</h1><p class="doux">${t.filter(c => c.fait).length} sur ${t.length} ont fait leur sujet aujourd'hui.</p><ul class="copies eleves">${t.map(c => `<li><div><a href="#admin/${echap(c.id)}">${echap(c.prenom || c.email)}</a><small>${echap(c.email)}</small></div><div>${c.n ? `<b>${dec(+c.s)}/40</b><small>${date(c.d)}</small>` : "<small>Aucun sujet rendu</small>"}</div><div>${c.n ? `${pl(c.n, "sujet")}<small>moyenne ${dec(+c.moy)}/40</small>` : ""}</div><span class="${c.fait ? "vert" : "rouge"}">${c.fait ? "✓ Fait aujourd'hui" : "Pas fait aujourd'hui"}</span></li>`).join("")}</ul>`; return;
+  }
+  vues = r.copies.map(propre).filter(Boolean).map(h => ({ ...h, p: r.prenom || r.email }));
+  if (d && trouver(k)) return resultats(trouver(k), k);
+  app.innerHTML = `<p><a href="#admin">‹ Tous les élèves</a></p><h1>${echap(r.prenom || r.email)}</h1><p class="doux">${echap(r.email)}</p>${vues.length ? listeCopies(vues, "a", "admin/" + id + "/") : "<p>Aucun sujet rendu pour l'instant.</p>"}`; actions();
+}
+function listeCopies(t, pre, url) {
+  return `<ul class="copies">${[...t].sort((a, b) => b.d - a.d).map(h => { const r = pre ?? (db.recues.includes(h) ? "r" : ""), k = r + h.d; return `<li><div>${h.c ? `<a href="#${url || "copies/" + r}${h.d}">${titre(h)}</a>` : `<b>${titre(h)}</b>`}<small>${date(h.d)}${h.part ? ", erreurs seulement" : ""}</small></div><b>${dec(sur40(h))}/40</b><div class="row">${h.c ? `<button data-pdf="${k}:0">Sujet PDF</button><button data-pdf="${k}:1">Corrigé PDF</button>` : ""}</div></li>` }).join("")}</ul>`;
 }
 function rejoindre(code) {
   history.replaceState(null, "", "#copies"); page(); const [, secret, base] = code.match(/^([0-9a-f]{32})\.([\w-]{20,200})$/) || []; if (!base) return;
@@ -170,10 +259,9 @@ async function pdf(h, corrige) { // mise en page d'impression, à enregistrer en
 function actions(h) { $$("[data-pdf]").forEach(b => b.onclick = () => { const [k, c] = b.dataset.pdf.split(":"); pdf(h || trouver(k), c === "1") }) }
 function copies(k) {
   const h = k && trouver(k); if (h && h.c) return resultats(h, k);
-  const li = (h, r) => { const k = (r ? "r" : "") + h.d; return `<li><div>${h.c ? `<a href="#copies/${k}">${titre(h)}</a>` : `<b>${titre(h)}</b>`}<small>${date(h.d)}${h.part ? ", erreurs seulement" : ""}</small></div><b>${dec(sur40(h))}/40</b><div class="row">${h.c ? `<button data-pdf="${k}:0">Sujet PDF</button><button data-pdf="${k}:1">Corrigé PDF</button>` : ""}</div></li>` };
-  const liste = t => `<ul class="copies">${[...t].sort((a, b) => b.d - a.d).map(h => li(h, db.recues.includes(h))).join("")}</ul>`, ailleurs = groupe() ? db.recues.filter(h => h.p === db.nom) : [], noms = [...new Set(db.recues.filter(h => !ailleurs.includes(h)).map(h => h.p))];
+  const liste = t => listeCopies(t), ailleurs = groupe() ? db.recues.filter(h => h.p === db.nom) : [], noms = [...new Set(db.recues.filter(h => !ailleurs.includes(h)).map(h => h.p))];
   app.innerHTML = `<h1>${noms.length ? "Mes copies" : "Copies"}</h1>${db.hist.length + ailleurs.length ? liste([...db.hist, ...ailleurs]) : `<p>Rends un premier sujet : il apparaîtra ici avec son corrigé.</p>`}${noms.map(p => `<section><h2>Copies de ${echap(p)}</h2>${liste(db.recues.filter(h => h.p === p))}</section>`).join("")}
-  ${groupe() ? `<p class="doux haut">${etatSync === "echec" ? "Synchronisation impossible pour l'instant. Nouvel essai à la prochaine ouverture." : `Copies partagées automatiquement, sous le prénom ${echap(db.nom)}.`} <button class="lien" id="inviter">Copier le lien privé du groupe</button></p>` : `<p class="doux haut">Chaque appareil garde ses propres copies. Pour montrer la tienne à quelqu'un, ouvre-la puis touche « Envoyer ».</p>`}`;
+  ${groupe() ? `<p class="doux haut">${etatSync === "echec" ? "Synchronisation impossible pour l'instant. Nouvel essai à la prochaine ouverture." : `Copies partagées automatiquement, sous le prénom ${echap(db.nom)}.`} <button class="lien" id="inviter">Copier le lien privé du groupe</button></p>` : db.compte ? `<p class="doux haut">${etatSync === "echec" ? "Enregistrement en ligne impossible pour l'instant. Nouvel essai à la prochaine ouverture." : "Tes copies sont enregistrées sur ton compte."}</p>` : `<p class="doux haut">Chaque appareil garde ses propres copies. Pour montrer la tienne à quelqu'un, ouvre-la puis touche « Envoyer ».</p>`}`;
   actions(); if ($("#inviter")) $("#inviter").onclick = async () => { const u = location.origin + location.pathname + "#groupe=" + db.groupe + "." + db.base; try { await navigator.clipboard.writeText(u); $("#inviter").textContent = "Lien copié" } catch { prompt("Copie ce lien :", u) } };
 }
 
@@ -259,11 +347,11 @@ document.addEventListener("click", e => { if (!e.target.closest(".theme")) retur
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", majTheme);
 
 /* ---- navigation ---- */
-const PAGES = { "": ["S'entraîner", entrainement], copies: ["Copies", copies], calendrier: ["Calendrier", calendrier], chiffres: ["Chiffres", chiffres] };
+const PAGES = { "": ["S'entraîner", entrainement], copies: ["Copies", copies], calendrier: ["Calendrier", calendrier], chiffres: ["Chiffres", chiffres], admin: ["Admin", administration], compte: ["Compte", compte] };
 function page() {
-  clearInterval(tic); onkeydown = null; const [k, sous] = location.hash.slice(1).split("/"); if (k.startsWith("recu=")) return recevoir(location.hash.slice(6)); if (k.startsWith("groupe=")) return rejoindre(k.slice(7)); const p = Object.hasOwn(PAGES, k) ? k : "";
-  $("#haut").innerHTML = `<nav>${Object.entries(PAGES).map(([h, [t]]) => `<a href="#${h}" ${h === p ? 'aria-current="page"' : ""}>${t}</a>`).join("")}${p ? alerte() : (alerte(), "")}${boutonTheme()}</nav>`;
-  PAGES[p][1](sous); $$("[data-complet]").forEach(b => b.onclick = complet);
+  clearInterval(tic); onkeydown = null; const [k, sous, sous2] = location.hash.slice(1).split("/"); if (k.startsWith("recu=")) return recevoir(location.hash.slice(6)); if (k.startsWith("groupe=")) return rejoindre(k.slice(7)); const p = Object.hasOwn(PAGES, k) ? k : ""; if (ferme() && !(k === "copies" && /^r\d/.test(sous))) return connexion();
+  $("#haut").innerHTML = `<nav>${Object.entries(PAGES).filter(([h]) => h === "compte" ? 0 : h !== "admin" || db.compte && db.compte.admin).map(([h, [t]]) => `<a href="#${h}" ${h === p ? 'aria-current="page"' : ""}>${t}</a>`).join("")}${p ? alerte() : (alerte(), "")}${boutonTheme()}${db.compte || comptes ? `<a class="moi" href="#compte" aria-label="Mon compte" title="Mon compte">${db.compte ? echap((db.compte.prenom || db.compte.email)[0].toUpperCase()) : "?"}</a>` : ""}</nav>`;
+  PAGES[p][1](sous, sous2); $$("[data-complet]").forEach(b => b.onclick = complet);
 }
 const accueil = () => { if (location.hash.slice(1)) location.hash = ""; else page(); scrollTo(0, 0) };
 addEventListener("hashchange", () => { page(); scrollTo(0, 0) });
@@ -314,19 +402,19 @@ function terminer(temps) {
   const s = Math.round(B.total * 100) / 100, k = jour(S.t0);
   const compte = S.mode === "blanc" && S.qs.length >= 40, valide = compte && S.qs.filter(q => q.c !== null).length >= S.qs.length / 2;
   if (valide) db.jours[k] = Math.max(db.jours[k] ?? 0, s);
-  db.hist.push({ d: t, mode: S.mode, nom: S.nom, ok, n: S.qs.length, s, dur: Math.round(Math.min(S.mode === "blanc" ? DUREE : 1e9, (t - S.t0) / 1000)), c: coder(S.qs), ...(S.reel ? { reel: 1 } : {}), ...(temps ? { fin: 1 } : {}) }); if (db.hist.length > 300) db.hist.shift();
-  db.cur = null; sauver(); synchro(); location.hash === "#copies/" + t ? page() : location.hash = "copies/" + t;
+  db.hist.push({ d: t, mode: S.mode, nom: S.nom, ok, n: S.qs.length, s, dur: Math.round(Math.min(S.mode === "blanc" ? DUREE : 1e9, (t - S.t0) / 1000)), c: coder(S.qs), ...(S.reel ? { reel: 1 } : {}), ...(temps ? { fin: 1 } : {}) }); if (db.hist.length > 600) db.hist.shift();
+  db.et = Date.now(); db.cur = null; sauver(); synchro(); location.hash === "#copies/" + t ? page() : location.hash = "copies/" + t;
 }
 function resultats(h, k) {
-  const S = { qs: decoder(h.c), reel: h.reel }, B = bareme(S), note = sur40(h), recue = k[0] === "r", entier = !h.part, compte = h.mode === "blanc" && h.n >= 40, vides = S.qs.filter(q => q.c === null).length;
+  const S = { qs: decoder(h.c), reel: h.reel }, B = bareme(S), note = sur40(h), recue = /^[ra]/.test(k), entier = !h.part, compte = h.mode === "blanc" && h.n >= 40, vides = S.qs.filter(q => q.c === null).length;
   const faux = new Set(S.qs.filter(q => q.c !== q.a).map(q => q.id)).size, manque = CIBLE - note, bas = entier ? Object.entries(B.par).filter(([, p]) => p.s < 3).map(([m]) => MATIERES[m].nom) : [];
-  app.innerHTML = `<h1>${recue ? "Copie de " + echap(h.p) : h.fin ? "Temps écoulé, copie ramassée" : "Copie corrigée"}</h1><p class="doux">${titre(h)}, ${date(h.d)}</p><div class="res"><div><div class="note">${dec(note)}<small>/40</small></div><p class="${manque <= 0 ? "vert" : "rouge"}"><b>${manque <= 0 ? `Objectif de ${CIBLE}/40 atteint` : `Il manque ${dec(manque)} point${manque >= 2 ? "s" : ""} pour ${CIBLE}/40`}</b></p><p class="doux">${h.ok} sur ${h.n}${h.dur ? ` en ${hms(h.dur)}` : ""}</p></div>
+  app.innerHTML = `${k[0] === "a" ? `<p><a href="#${location.hash.slice(1).split("/").slice(0, 2).join("/")}">‹ Toutes ses copies</a></p>` : ""}<h1>${recue ? "Copie de " + echap(h.p) : h.fin ? "Temps écoulé, copie ramassée" : "Copie corrigée"}</h1><p class="doux">${titre(h)}, ${date(h.d)}</p><div class="res"><div><div class="note">${dec(note)}<small>/40</small></div><p class="${manque <= 0 ? "vert" : "rouge"}"><b>${manque <= 0 ? `Objectif de ${CIBLE}/40 atteint` : `Il manque ${dec(manque)} point${manque >= 2 ? "s" : ""} pour ${CIBLE}/40`}</b></p><p class="doux">${h.ok} sur ${h.n}${h.dur ? ` en ${hms(h.dur)}` : ""}</p></div>
   <div>${entier ? Object.entries(B.par).map(([m, p]) => `<div class="jauge"><span>${MATIERES[m].nom}</span><div><i style="width:${5 * p.s}%"></i></div><b>${dec(p.s)}/20</b></div>`).join("") : `<p>Cette copie date d'avant l'enregistrement des sujets : seules les questions ratées ont pu être retrouvées.</p>`}</div></div>
   ${bas.length ? `<p class="rouge"><b>Sous 3/20 en ${bas.join(", ")} : note éliminatoire.</b></p>` : ""}${!recue && compte && entier && vides > h.n / 2 ? `<p class="rouge"><b>Jour non validé : réponds à au moins la moitié des questions.</b></p>` : ""}
   <div class="row"><button data-pdf="${k}:0">Sujet PDF</button><button data-pdf="${k}:1">Corrigé PDF</button>${recue ? "" : `<button class="fort" id="envoi">Envoyer</button>`}</div>
   <section><div class="tb"><h2>Corrections</h2>${faux && faux < S.qs.length ? `<label class="filtre"><input type="checkbox" id="filtre"> Seulement les erreurs</label>` : ""}</div>${S.qs.map((q, i) => `<details class="${q.c === q.a ? "bon" : ""}"><summary><b class="${q.c === q.a ? "vert" : "rouge"}">${q.c === q.a ? "Juste" : q.c === null ? "Vide" : "Faux"}</b><div>${i + 1}. ${q.q} ${origine(q)}</div></summary><div class="in">${figures(q)}${options(q, 1, 0)}<div class="corr">${correction(q)}</div></div></details>`).join("")}</section>`;
   actions(h); if ($("#envoi")) $("#envoi").onclick = () => envoyer(h); if ($("#filtre")) $("#filtre").onchange = e => $$("details.bon").forEach(d => d.hidden = e.target.checked);
 }
-sauver(); db.cur && db.cur.mode === "blanc" && !reste() ? terminer(true) : db.cur && !/^#(recu|groupe)=/.test(location.hash) ? seance() : page(); notifier(); synchro();
+sauver(); db.cur && db.cur.mode === "blanc" && !reste() ? terminer(true) : db.cur && !ferme() && !/^#(recu|groupe)=/.test(location.hash) ? seance() : page(); notifier(); synchro(); verifierComptes();
 document.addEventListener("visibilitychange", () => { if (!document.hidden && $("#haut nav")) { notifier(); synchro(); if (db.vuLe !== jour()) { db.vuLe = jour(); page() } } });
 }

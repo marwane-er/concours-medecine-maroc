@@ -9,3 +9,5 @@ Site statique : sujet blanc quotidien de 2 h, sujets sur mesure par chapitre, an
 - `app.js`, `style.css` : interface
 
 Chapitres d'après le cadre de référence du concours commun (juillet 2022). Site indépendant.
+
+Comptes : connexion par code envoyé par mail, gérée par un script Google Apps Script qui n'est pas dans ce dépôt.
